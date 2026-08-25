@@ -1,9 +1,16 @@
-"""Offline smoke tests — no network. Run: python -m pytest or python -m tests.test_smoke"""
+"""Offline smoke tests — no network.
+
+Run any of:  python -m unittest tests.test_smoke   |   python -m pytest   |
+             python tests/test_smoke.py
+"""
 import json
 import os
+import sys
 import tempfile
 import unittest
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # run-from-anywhere
 os.environ.setdefault("SPEROS_DATA_DIR", tempfile.mkdtemp(prefix="speros-test-"))
 
 from app import db  # noqa: E402
@@ -116,6 +123,77 @@ class TestDb(unittest.TestCase):
         self.assertIn("white_seabass", json.loads(row["species"]))
         conn.close()
 
+
+
+class TestAstro(unittest.TestCase):
+    def test_socal_sunrise_is_plausible(self):
+        from datetime import date
+        from app import astro
+        # Late August in San Diego: sunrise ~06:20 PT, ~13 h of daylight
+        s = astro.sun_times(32.85, -117.28, date(2026, 8, 25), tz_offset_h=-7)
+        h, m = (int(x) for x in s["sunrise"].split(":"))
+        self.assertTrue(5 <= h <= 7, s["sunrise"])
+        self.assertTrue(12.0 <= s["daylight_h"] <= 14.0, s["daylight_h"])
+        self.assertLess(s["first_light"], s["sunrise"])  # civil light comes first
+
+    def test_winter_days_are_shorter_than_summer(self):
+        from datetime import date
+        from app import astro
+        jun = astro.sun_times(33.5, -118.2, date(2026, 6, 21))["daylight_h"]
+        dec = astro.sun_times(33.5, -118.2, date(2026, 12, 21))["daylight_h"]
+        self.assertGreater(jun, dec + 3)
+
+    def test_moon_cycle_and_spring_tides(self):
+        from datetime import datetime, timedelta, timezone
+        from app import astro
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        phases = [astro.moon_phase(start + timedelta(days=d))["phase"]
+                  for d in range(0, 30)]
+        self.assertTrue(max(phases) > 0.9 and min(phases) < 0.1)
+        # a full moon is ~100% lit and sits in the spring-tide window
+        full = max((astro.moon_phase(start + timedelta(days=d))
+                    for d in range(0, 30)), key=lambda m: m["illumination"])
+        self.assertGreater(full["illumination"], 95)
+        self.assertEqual(full["tide_regime"], "spring")
+
+
+class TestPredictEndpoint(unittest.TestCase):
+    """The tap-anywhere scouting path, exercised through the real app."""
+
+    @classmethod
+    def setUpClass(cls):
+        from fastapi.testclient import TestClient
+        from app import api, config, pipeline
+        config.DEMO_MODE = True
+        pipeline.run()
+        config.DEMO_MODE = False
+        cls.client = TestClient(api.app)
+
+    def test_offshore_point_reads_as_open_water(self):
+        r = self.client.get("/api/predict", params={"lat": 33.47, "lon": -118.05})
+        self.assertEqual(r.status_code, 200)
+        d = r.json()
+        self.assertIn("open_water", d["structures_assumed"])
+        self.assertGreaterEqual(d["paddy_probability"], 0.0)
+        top = d["species"][0]
+        self.assertIn(top["species"], ("yellowtail", "bonito", "dorado"))
+
+    def test_point_on_a_kelp_spot_borrows_its_structure(self):
+        r = self.client.get("/api/predict", params={"lat": 32.691, "lon": -117.265})
+        d = r.json()
+        self.assertIn("kelp_bed", d["structures_assumed"])
+        self.assertEqual(d["nearest_spot"]["id"], "point-loma-kelp")
+        names = [s["species"] for s in d["species"][:3]]
+        self.assertIn("calico_bass", names)
+
+    def test_out_of_bounds_is_rejected(self):
+        r = self.client.get("/api/predict", params={"lat": 10, "lon": -118})
+        self.assertEqual(r.status_code, 400)
+
+    def test_context_endpoint(self):
+        d = self.client.get("/api/context").json()
+        self.assertIn("moon", d)
+        self.assertIn("sunrise", d["sun"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,6 +5,8 @@ Endpoints:
   GET  /api/spots/{id}      — detail: components, raw data, species breakdown
   GET  /api/paddy-heatmap   — paddy-probability grid for the map overlay
   GET  /api/sst-heatmap     — raw SST field (togglable layer)
+  GET  /api/predict         — score an arbitrary lat/lon: paddy odds + species
+  GET  /api/context         — sun (first light / sunrise) + moon phase
   GET  /api/reports         — recent community reports (raw, for review)
   POST /api/reports         — manual report entry (the scraper-free path)
   POST /api/refresh         — run the daily pipeline on demand
@@ -23,8 +25,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import db, pipeline
+from . import astro, db, pipeline
 from .ingest import forum
+from .scoring import species as species_rules
 
 app = FastAPI(title="Speros — SoCal Spearfishing Conditions")
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
@@ -98,6 +101,7 @@ def spot_detail(spot_id: str):
             "id": spot["id"], "name": spot["name"],
             "lat": spot["lat"], "lon": spot["lon"],
             "region": spot["region"], "notes": spot["notes"],
+            "swell_exposure": spot["swell_exposure"],
             "structure": json.loads(spot["structure"] or "[]"),
             "depth_ft": [spot["depth_min_ft"], spot["depth_max_ft"]],
             "date": date,
@@ -150,6 +154,87 @@ def sst_heatmap():
             "date": date,
             "cells": [[r["lat"], r["lon"], r["sst_c"], r["break_strength"]]
                       for r in rows],
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/context")
+def daily_context():
+    """Sun and moon context for the day — first light, sunrise, moon phase."""
+    return astro.context()
+
+
+@app.get("/api/predict")
+def predict(lat: float, lon: float):
+    """Score an arbitrary patch of water — what you get when you tap the map.
+
+    Returns paddy probability, SST and break strength, current convergence,
+    and species likelihood for that water, plus the nearest saved spot.
+    """
+    if not (31.5 <= lat <= 35.5 and -122.0 <= lon <= -116.0):
+        raise HTTPException(400, "point is outside the SoCal Bight coverage area")
+    conn = db.connect()
+    try:
+        db.seed_spots(conn)
+        date = _latest_date(conn, "paddy_grid") or _latest_date(conn, "daily_conditions")
+
+        def nearest_cell(table, cols):
+            row = conn.execute(
+                f"""SELECT {cols}, ((lat-?)*(lat-?) + (lon-?)*(lon-?)) AS d2
+                    FROM {table} WHERE date=? ORDER BY d2 LIMIT 1""",
+                (lat, lat, lon, lon, date),
+            ).fetchone()
+            return dict(row) if row else None
+
+        paddy_cell = nearest_cell("paddy_grid", "lat, lon, score, components")
+        sst_cell = nearest_cell("sst_grid", "lat, lon, sst_c, break_strength")
+        cur_cell = nearest_cell("current_grid", "lat, lon, u, v, convergence")
+
+        # Nearest saved spot — borrows its structure if you tapped right on it.
+        spot_row = conn.execute(
+            """SELECT *, ((lat-?)*(lat-?) + (lon-?)*(lon-?)) AS d2
+               FROM spots ORDER BY d2 LIMIT 1""",
+            (lat, lat, lon, lon),
+        ).fetchone()
+        nearest_spot, structures = None, ["open_water"]
+        if spot_row:
+            import math as _m
+            dist_km = _m.sqrt(spot_row["d2"]) * 111.0
+            cond = conn.execute(
+                "SELECT score, summary FROM daily_conditions WHERE spot_id=? AND date=?",
+                (spot_row["id"], _latest_date(conn, "daily_conditions")),
+            ).fetchone()
+            nearest_spot = {
+                "id": spot_row["id"], "name": spot_row["name"],
+                "distance_km": round(dist_km, 1),
+                "score": cond["score"] if cond else None,
+                "summary": cond["summary"] if cond else None,
+            }
+            if dist_km <= 4.0:
+                structures = json.loads(spot_row["structure"] or "[]") or structures
+
+        paddy_score = paddy_cell["score"] if paddy_cell else 0.0
+        temp_c = sst_cell["sst_c"] if sst_cell else None
+        month = datetime.now(PT).month
+        sp = species_rules.score_species(month, temp_c, structures, paddy_score)
+
+        return {
+            "date": date,
+            "lat": round(lat, 4), "lon": round(lon, 4),
+            "paddy_probability": paddy_score,
+            "paddy_components": (json.loads(paddy_cell["components"])
+                                 if paddy_cell and paddy_cell["components"] else None),
+            "sst_c": temp_c,
+            "sst_break_strength": sst_cell["break_strength"] if sst_cell else None,
+            "convergence": cur_cell["convergence"] if cur_cell else None,
+            "current_u": cur_cell["u"] if cur_cell else None,
+            "current_v": cur_cell["v"] if cur_cell else None,
+            "structures_assumed": structures,
+            "nearest_spot": nearest_spot,
+            "species": sorted(
+                [{"species": k, **v} for k, v in sp.items()],
+                key=lambda x: -x["score"]),
         }
     finally:
         conn.close()

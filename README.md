@@ -39,6 +39,51 @@ Run the offline test suite (no network needed):
 python -m unittest tests.test_smoke -v
 ```
 
+## The dashboard
+
+Map-first, mobile-friendly, dark by default (you open this before dawn) with a
+light theme for reading the phone in full sun.
+
+- **Score markers** — every spot prints its 0–100 conditions score right on the
+  pin, sized by score. Click for the full breakdown.
+- **Tap any water to scout it** — click anywhere in the Bight and the panel
+  answers *what's likely swimming here*: paddy probability with its three
+  drivers, sea temp, current, and every species ranked with its reasoning.
+  Points near a saved spot inherit that spot's structure; open water is scored
+  as open water.
+- **Color spots by species** — switch the markers from conditions to any one
+  species' likelihood and the whole map re-reads as "where are the yellowtail
+  today".
+- **Overlays** — paddy-probability zones or a sea-temperature field that
+  auto-scales to the day's own range so the breaks actually show, each with a
+  scale legend.
+- **Per-spot detail** — weighted component bars, a wind/swell compass drawn
+  against the coastline the spot faces, species likelihoods with reasons,
+  today's tide curve with the dive window shaded and *now* marked, and a
+  14-day score trend.
+- **Sun & moon strip** — civil first light, sunrise/sunset, moon phase, and
+  whether you're on spring or neap tides.
+- **Community reports** — add what you saw in one box; species and place names
+  are extracted automatically and pinned to the map.
+- Filters (region, minimum score, search), a table view of every score, `/` to
+  search, `Esc` to go back.
+
+### Visual system
+
+Chart and map colors were run through a validator rather than picked by eye,
+against this app's own surfaces. Two results shaped the UI:
+
+- The green/red "go vs skip" pair measures **ΔE 4.1 under deuteranopia** — a
+  large share of divers cannot separate those two by hue. So the score is
+  never encoded by color alone: every marker prints its number, every verdict
+  ships the word (`GO` / `MARGINAL` / `SKIP`) and a glyph, and there's a
+  **CVD-safe mode** that swaps the scale for a validated single-hue blue ramp.
+- A four-band scale failed the normal-vision floor (amber vs salmon at ΔE
+  13.6), so the scale is three bands.
+
+Paddy probability uses a validated one-hue amber ramp; sea temperature uses a
+cool→warm heat ramp and always ships its scale legend.
+
 ## Architecture
 
 ```
@@ -81,6 +126,9 @@ SQLite (`data/speros.db`), rolling 14-day history: `spots`,
 
 - `GET /api/spots` — all spots + today's scores
 - `GET /api/spots/{id}` — component breakdown, species likelihoods, tides, 14-day trend
+- `GET /api/predict?lat=&lon=` — score an arbitrary patch of water: paddy odds
+  and their drivers, SST, current, and ranked species likelihood
+- `GET /api/context` — first light, sunrise/sunset, moon phase, spring vs neap
 - `GET /api/paddy-heatmap` — paddy-probability cells
 - `GET /api/sst-heatmap` — raw SST field
 - `GET /api/reports` / `POST /api/reports` — community reports (manual entry works out of the box)
@@ -105,3 +153,7 @@ doubt, leave it off and type in what you read.
 - Visibility is a proxy from swell/wind/runoff, not a measurement.
 - Seeded spots include MPA warnings in their notes, but **you** are
   responsible for checking current MPA boundaries and regulations.
+- Leaflet is vendored in `frontend/vendor/` rather than loaded from a CDN, so
+  the app still opens on a dock with one bar of signal. Basemap tiles do need
+  the network; without them you keep the markers, overlays and every panel —
+  just no coastline underneath.

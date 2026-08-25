@@ -112,6 +112,7 @@ def run(conn=None) -> dict:
 
         wave_h = buoy.get("wave_height_m") or marine.get("wave_height_m")
         period = buoy.get("dominant_period_s") or marine.get("dominant_period_s")
+        wave_dir = buoy.get("wave_dir_deg") or marine.get("wave_dir_deg")
         wind_ms = buoy.get("wind_speed_ms") or om.get("wind_speed_ms")
         wind_dir = buoy.get("wind_dir_deg") or om.get("wind_dir_deg")
         temp_c = buoy.get("water_temp_c") or marine.get("water_temp_c")
@@ -133,7 +134,7 @@ def run(conn=None) -> dict:
         }
         raw = {
             "wave_height_m": wave_h, "dominant_period_s": period,
-            "wind_speed_ms": wind_ms, "wind_dir_deg": wind_dir,
+            "wave_dir_deg": wave_dir, "wind_speed_ms": wind_ms, "wind_dir_deg": wind_dir,
             "water_temp_c": temp_c, "rain_72h_mm": om.get("rain_72h_mm"),
             "tides": spot_tides, "buoy": spot["buoy"],
         }

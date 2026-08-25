@@ -53,16 +53,35 @@ def demo_wind_and_rain(lat: float, lon: float) -> dict:
 
 
 def demo_sst_grid() -> dict:
-    """Cool coastal water, warm offshore eddy centered SW of Catalina."""
+    """Cool coastal water, a warm offshore eddy, and mesoscale texture.
+
+    A single smooth Gaussian produces one clean gradient ring, which paints
+    the paddy layer as a solid blob and looks nothing like a real SST scene.
+    Satellite SST has filaments and streamers at 10-40 km, so the eddy is
+    perturbed by two harmonics plus a deterministic value-noise field.
+    """
+    def noise(x, y):
+        # cheap deterministic value noise, smooth in both axes
+        n = math.sin(x * 12.9898 + y * 78.233) * 43758.5453
+        return (n - math.floor(n)) - 0.5
+
     cells = {}
     lat = config.GRID_LAT_MIN
     while lat <= config.GRID_LAT_MAX + 1e-9:
         lon = config.GRID_LON_MIN
         while lon <= config.GRID_LON_MAX + 1e-9:
-            base = 18.5 + 0.8 * (config.GRID_LAT_MAX - lat)  # cooler north
-            eddy = 3.2 * math.exp(-(((lat - 33.1) / 0.35) ** 2 +
-                                    ((lon + 118.6) / 0.5) ** 2))
-            cells[(round(lat, 3), round(lon, 3))] = round(base + eddy, 2)
+            base = 18.5 + 0.8 * (config.GRID_LAT_MAX - lat)   # cooler north
+            # eddy core, squeezed into a filament by a low-order harmonic
+            warp = 0.18 * math.sin((lat - 32.4) * 5.5) + 0.12 * math.cos((lon + 119) * 4.2)
+            eddy = 3.2 * math.exp(-(((lat - 33.1 + warp) / 0.32) ** 2 +
+                                    ((lon + 118.6 - warp) / 0.46) ** 2))
+            # upwelling streamers off the points
+            streamer = -0.6 * math.exp(-(((lat - 34.0) / 0.5) ** 2 +
+                                         ((lon + 120.0) / 0.6) ** 2))
+            texture = (0.55 * noise(round(lat * 8, 4), round(lon * 8, 4))
+                       + 0.25 * noise(round(lat * 21, 4), round(lon * 21, 4)))
+            cells[(round(lat, 3), round(lon, 3))] = round(
+                base + eddy + streamer + texture, 2)
             lon += config.GRID_STEP
         lat += config.GRID_STEP
     now = datetime.now(timezone.utc)
@@ -77,8 +96,11 @@ def demo_current_grid() -> dict:
     while lat <= config.GRID_LAT_MAX + 1e-9:
         lon = config.GRID_LON_MIN
         while lon <= config.GRID_LON_MAX + 1e-9:
-            u = 0.15 * math.tanh((-118.2 - lon) / 0.3)  # flows toward the line
-            v = -0.08 + 0.05 * math.sin((lat - 32.4) * 3)
+            # coastal flow meeting an eddy return flow, meandering north-south
+            axis = -118.2 + 0.22 * math.sin((lat - 32.4) * 2.1)
+            u = 0.15 * math.tanh((axis - lon) / 0.28)
+            v = -0.08 + 0.06 * math.sin((lat - 32.4) * 3) \
+                + 0.04 * math.cos((lon + 118.5) * 5)
             cells[(round(lat, 3), round(lon, 3))] = (round(u, 3), round(v, 3))
             lon += config.GRID_STEP
         lat += config.GRID_STEP
