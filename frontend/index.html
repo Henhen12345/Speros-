@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Speros — SoCal Spearfishing Conditions</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root {
+    --bg: #0d1b24; --panel: #13252f; --panel2: #1a3140; --text: #dcebf2;
+    --muted: #7fa3b5; --accent: #35c0ce; --good: #2ecc71; --ok: #f1c40f;
+    --bad: #e74c3c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  #app { display: flex; height: 100%; }
+  #map { flex: 1; min-width: 0; background: #0a141b; }
+  #panel {
+    width: 380px; max-width: 100%; overflow-y: auto; background: var(--panel);
+    border-left: 1px solid #22404f; padding: 14px 16px; flex-shrink: 0;
+  }
+  header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+  h1 { font-size: 20px; margin: 0; color: var(--accent); letter-spacing: .5px; }
+  .date { color: var(--muted); font-size: 12px; }
+  .toggles { display: flex; gap: 6px; margin: 10px 0; flex-wrap: wrap; }
+  .toggles button {
+    background: var(--panel2); color: var(--text); border: 1px solid #2b4c5e;
+    border-radius: 14px; padding: 5px 12px; font-size: 12px; cursor: pointer;
+  }
+  .toggles button.on { background: var(--accent); color: #06222a; border-color: var(--accent); font-weight: 600; }
+  .spot-list .row {
+    display: flex; align-items: center; gap: 10px; padding: 8px 6px;
+    border-radius: 8px; cursor: pointer;
+  }
+  .spot-list .row:hover { background: var(--panel2); }
+  .badge {
+    min-width: 38px; text-align: center; padding: 4px 0; border-radius: 6px;
+    font-weight: 700; font-size: 13px; color: #06222a;
+  }
+  .row .name { font-size: 13px; }
+  .row .sub { font-size: 11px; color: var(--muted); }
+  #detail h2 { font-size: 16px; margin: 6px 0 2px; }
+  #detail .summary { font-size: 13px; color: var(--text); background: var(--panel2); padding: 8px 10px; border-radius: 8px; margin: 8px 0; }
+  .bars .bar { margin: 6px 0; }
+  .bars label { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+  .bars .track { height: 7px; background: #0e2029; border-radius: 4px; overflow: hidden; margin-top: 2px; }
+  .bars .fill { height: 100%; border-radius: 4px; }
+  .reasons { font-size: 11px; color: var(--muted); margin: 1px 0 0; }
+  .section { margin-top: 14px; border-top: 1px solid #22404f; padding-top: 10px; }
+  .section h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin: 0 0 6px; }
+  table.tides { width: 100%; font-size: 12px; border-collapse: collapse; }
+  table.tides td { padding: 3px 4px; border-bottom: 1px solid #1c3644; }
+  .kv { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; font-size: 12px; }
+  .kv span { color: var(--muted); }
+  .back { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 13px; padding: 0; }
+  .disclaimer { font-size: 10px; color: var(--muted); margin-top: 16px; line-height: 1.4; }
+  .spark { width: 100%; height: 40px; margin-top: 4px; }
+  .legend { position: absolute; bottom: 14px; left: 14px; z-index: 900; background: rgba(13,27,36,.85); padding: 8px 10px; border-radius: 8px; font-size: 11px; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+  @media (max-width: 760px) {
+    #app { flex-direction: column; }
+    #map { height: 46vh; flex: none; }
+    #panel { width: 100%; flex: 1; border-left: none; border-top: 1px solid #22404f; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="map"></div>
+  <div class="legend">
+    <div><i style="background:var(--good)"></i>70+ go &nbsp;<i style="background:var(--ok)"></i>45–69 maybe &nbsp;<i style="background:var(--bad)"></i>&lt;45 skip</div>
+    <div style="margin-top:3px">Heatmap = paddy <b>probability</b>, not sightings</div>
+  </div>
+  <div id="panel">
+    <header><h1>SPEROS</h1><span class="date" id="date"></span></header>
+    <div class="toggles">
+      <button id="tg-paddy" class="on">Paddy zones</button>
+      <button id="tg-sst">SST</button>
+      <button id="tg-refresh">↻ Refresh data</button>
+    </div>
+    <div id="list-view"><div class="spot-list" id="spot-list">Loading…</div></div>
+    <div id="detail" style="display:none"></div>
+    <div class="disclaimer">
+      Scores are estimates blended from NOAA tides, NDBC buoys, satellite SST,
+      HF-radar currents and unverified community reports. Visibility is
+      inferred, not measured. Paddy zones are probability, not certainty.
+      Always verify MPA boundaries and current regulations before diving.
+    </div>
+  </div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('map', { zoomControl: true }).setView([33.45, -118.35], 8);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 13
+}).addTo(map);
+
+const paddyLayer = L.layerGroup().addTo(map);
+const sstLayer = L.layerGroup();
+const spotLayer = L.layerGroup().addTo(map);
+
+const scoreColor = s => s == null ? '#546e7a' : s >= 70 ? '#2ecc71' : s >= 45 ? '#f1c40f' : '#e74c3c';
+const fmt = (v, d=1) => v == null ? '—' : Number(v).toFixed(d);
+const mToFt = m => m == null ? null : m * 3.28084;
+const msToKt = m => m == null ? null : m * 1.94384;
+const cToF = c => c == null ? null : c * 9/5 + 32;
+
+async function j(url, opts) { const r = await fetch(url, opts); if (!r.ok) throw new Error(r.status); return r.json(); }
+
+async function loadSpots() {
+  const data = await j('/api/spots');
+  document.getElementById('date').textContent = data.date ? 'scores for ' + data.date : 'no scores yet — hit ↻';
+  spotLayer.clearLayers();
+  const list = document.getElementById('spot-list');
+  list.innerHTML = '';
+  data.spots.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+  for (const s of data.spots) {
+    L.circleMarker([s.lat, s.lon], {
+      radius: 9, color: '#0d1b24', weight: 1.5,
+      fillColor: scoreColor(s.score), fillOpacity: 0.95
+    }).bindTooltip(`${s.name} — ${s.score ?? '?'}`)
+      .on('click', () => showDetail(s.id)).addTo(spotLayer);
+
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML = `<div class="badge" style="background:${scoreColor(s.score)}">${s.score == null ? '–' : Math.round(s.score)}</div>
+      <div><div class="name">${s.name}</div><div class="sub">${s.region ?? ''} · ${(s.structure||[]).join(', ').replaceAll('_',' ')}</div></div>`;
+    row.onclick = () => showDetail(s.id);
+    list.appendChild(row);
+  }
+}
+
+function bar(label, val, extra) {
+  return `<div class="bar"><label><span>${label}</span><span>${val == null ? '—' : Math.round(val)}</span></label>
+    <div class="track"><div class="fill" style="width:${val ?? 0}%;background:${scoreColor(val)}"></div></div>
+    ${extra ? `<div class="reasons">${extra}</div>` : ''}</div>`;
+}
+
+function sparkline(history) {
+  if (!history || history.length < 2) return '';
+  const vals = history.map(h => h.score ?? 0);
+  const w = 340, h = 40, step = w / (vals.length - 1);
+  const pts = vals.map((v, i) => `${(i*step).toFixed(1)},${(h - v/100*h).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+    <polyline points="${pts}" fill="none" stroke="#35c0ce" stroke-width="2"/></svg>`;
+}
+
+async function showDetail(id) {
+  const d = await j('/api/spots/' + id);
+  document.getElementById('list-view').style.display = 'none';
+  const el = document.getElementById('detail');
+  el.style.display = 'block';
+  map.panTo([d.lat, d.lon]);
+  const c = d.components || {};
+  const r = d.raw || {};
+  el.innerHTML = `
+    <button class="back" onclick="backToList()">← all spots</button>
+    <h2>${d.name} <span class="badge" style="background:${scoreColor(d.score)}">${d.score == null ? '–' : Math.round(d.score)}</span></h2>
+    <div class="sub" style="color:var(--muted);font-size:12px">${d.region ?? ''} · ${d.depth_ft[0]}–${d.depth_ft[1]} ft · ${(d.structure||[]).join(', ').replaceAll('_',' ')}</div>
+    <div class="summary">${d.summary ?? 'No score yet — run refresh.'}</div>
+    <div class="bars">
+      ${bar('Swell (30%)', c.swell, `${fmt(mToFt(r.wave_height_m))} ft @ ${fmt(r.dominant_period_s,0)} s`)}
+      ${bar('Wind (25%)', c.wind, `${fmt(msToKt(r.wind_speed_ms),0)} kt from ${fmt(r.wind_dir_deg,0)}°`)}
+      ${bar('Tide (20%)', c.tide)}
+      ${bar('Water temp (15%)', c.water_temp, `${fmt(cToF(r.water_temp_c),0)}°F`)}
+      ${bar('Runoff (10%)', c.runoff, `${fmt(r.rain_72h_mm)} mm rain last 72 h`)}
+    </div>
+    <div class="section"><h3>Species likelihood</h3><div class="bars">
+      ${(d.species||[]).map(s => bar(s.label || s.species, s.score, (s.reasons||[]).join(' · '))).join('')}
+    </div></div>
+    <div class="section"><h3>Today's tides</h3>
+      <table class="tides">${(r.tides||[]).map(t =>
+        `<tr><td>${t.type === 'H' ? 'High' : 'Low'}</td><td>${t.time.split(' ')[1]}</td><td>${fmt(t.height_ft)} ft</td></tr>`).join('') || '<tr><td>no tide data</td></tr>'}
+      </table></div>
+    <div class="section"><h3>14-day score trend</h3>${sparkline(d.history)}</div>
+    ${d.notes ? `<div class="section"><h3>Notes</h3><div style="font-size:12px;color:var(--muted)">${d.notes}</div></div>` : ''}`;
+}
+function backToList() {
+  document.getElementById('detail').style.display = 'none';
+  document.getElementById('list-view').style.display = 'block';
+}
+
+async function loadPaddy() {
+  paddyLayer.clearLayers();
+  const data = await j('/api/paddy-heatmap');
+  for (const [lat, lon, score] of data.cells) {
+    if (score < 0.25) continue;
+    const alpha = Math.min(0.55, score * 0.65);
+    L.rectangle([[lat - 0.025, lon - 0.025], [lat + 0.025, lon + 0.025]], {
+      stroke: false, fillColor: '#ff9f1c', fillOpacity: alpha
+    }).bindTooltip(`paddy probability ${(score*100).toFixed(0)}%`).addTo(paddyLayer);
+  }
+}
+
+function sstColor(t) { // 14C blue -> 24C red
+  const x = Math.max(0, Math.min(1, (t - 14) / 10));
+  return `hsl(${(1-x)*220},80%,50%)`;
+}
+async function loadSST() {
+  sstLayer.clearLayers();
+  const data = await j('/api/sst-heatmap');
+  for (const [lat, lon, sst] of data.cells) {
+    if (sst == null) continue;
+    L.rectangle([[lat - 0.025, lon - 0.025], [lat + 0.025, lon + 0.025]], {
+      stroke: false, fillColor: sstColor(sst), fillOpacity: 0.35
+    }).bindTooltip(`${cToF(sst).toFixed(1)}°F`).addTo(sstLayer);
+  }
+}
+
+document.getElementById('tg-paddy').onclick = function () {
+  this.classList.toggle('on');
+  this.classList.contains('on') ? map.addLayer(paddyLayer) : map.removeLayer(paddyLayer);
+};
+document.getElementById('tg-sst').onclick = function () {
+  this.classList.toggle('on');
+  this.classList.contains('on') ? map.addLayer(sstLayer) : map.removeLayer(sstLayer);
+};
+document.getElementById('tg-refresh').onclick = async function () {
+  this.textContent = '↻ Running…'; this.disabled = true;
+  try { await j('/api/refresh', { method: 'POST' }); await init(); }
+  finally { this.textContent = '↻ Refresh data'; this.disabled = false; }
+};
+
+async function init() {
+  await loadSpots();
+  loadPaddy().catch(() => {});
+  loadSST().catch(() => {});
+}
+init();
+</script>
+</body>
+</html>
