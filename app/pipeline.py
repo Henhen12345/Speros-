@@ -10,12 +10,22 @@ import sys
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from . import config, db, demo
-from .ingest import buoys, currents, forum, marine_weather, sst, tides
-from .scoring import conditions, paddy, species
+from . import config, db, demo, geo
+from .ingest import buoys, currents, forum, kelp, marine_weather, sst, tides
+from .scoring import conditions, drift, paddy, species
 
 log = logging.getLogger("pipeline")
 PT = ZoneInfo("America/Los_Angeles")
+
+
+def circular_mean(degrees: list):
+    """Mean of compass bearings — a plain average of 350 and 10 is not 0."""
+    import math
+    if not degrees:
+        return None
+    x = sum(math.cos(math.radians(d)) for d in degrees)
+    y = sum(math.sin(math.radians(d)) for d in degrees)
+    return round(math.degrees(math.atan2(y, x)) % 360, 1)
 
 
 def run(conn=None) -> dict:
@@ -51,16 +61,21 @@ def run(conn=None) -> dict:
     sst_raw = demo.demo_sst_grid() if config.DEMO_MODE else sst.fetch_sst_grid()
     sst_breaks, sst_cells = {}, {}
     if sst_raw:
-        sst_cells = sst_raw["cells"]
-        sst_breaks = sst.compute_break_strength(sst_cells)
+        # Break strength is computed on the full field so gradients at the
+        # coast are still correct, then land is dropped before storage —
+        # a temperature break painted across Catalina helps nobody.
+        sst_breaks = geo.mask_water_cells(
+            sst.compute_break_strength(sst_raw["cells"]))
+        sst_cells = geo.mask_water_cells(sst_raw["cells"])
     stats["feeds"]["sst_cells"] = len(sst_cells)
 
     cur_raw = (demo.demo_current_grid() if config.DEMO_MODE
                else currents.fetch_current_grid())
     convergence, cur_cells = {}, {}
     if cur_raw:
-        cur_cells = cur_raw["cells"]
-        convergence = currents.compute_convergence(cur_cells)
+        convergence = geo.mask_water_cells(
+            currents.compute_convergence(cur_raw["cells"]))
+        cur_cells = geo.mask_water_cells(cur_raw["cells"])
     stats["feeds"]["current_cells"] = len(cur_cells)
 
     # --- Community reports (scrape only if explicitly enabled) ---
@@ -71,8 +86,73 @@ def run(conn=None) -> dict:
     report_rows = [dict(r) for r in conn.execute(
         "SELECT posted_at, lat, lon, mentions_paddy FROM forum_reports")]
 
+    # --- Satellite kelp detections, then drift them to now ---
+    detections = (demo.demo_kelp_detections() if config.DEMO_MODE
+                  else kelp.fetch_kelp_detections(
+                      days_back=config.KELP_LOOKBACK_DAYS,
+                      max_cloud=config.KELP_MAX_CLOUD,
+                      max_scenes=config.KELP_MAX_SCENES))
+    now_utc = datetime.now(timezone.utc)
+    src = "demo" if config.DEMO_MODE else "sentinel2"
+    for det in (detections or []):
+        conn.execute(
+            """INSERT OR IGNORE INTO kelp_detections
+               (scene_id, observed_at, fetched_at, lat, lon, area_m2,
+                ndvi, cloud_cover, source)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (det.get("scene_id"), det.get("observed_at"), now_utc.isoformat(),
+             det["lat"], det["lon"], det.get("area_m2"), det.get("ndvi"),
+             det.get("cloud_cover"), src),
+        )
+    conn.commit()
+    stats["kelp_detections"] = len(detections or [])
+
+    # The wind that pushes a paddy: the Bight-wide average of the buoys we
+    # actually got, since a paddy is nowhere near any one spot.
+    winds = [b for b in buoy_data.values() if b and b.get("wind_speed_ms")]
+    mean_wind = {
+        "speed_ms": (sum(b["wind_speed_ms"] for b in winds) / len(winds)
+                     if winds else None),
+        "dir_deg": (circular_mean([b["wind_dir_deg"] for b in winds
+                                   if b.get("wind_dir_deg") is not None])
+                    if winds else None),
+    }
+    ref_tides = tide_data.get("los_angeles") or next(
+        (t for t in tide_data.values() if t), None)
+
+    drifted = []
+    conn.execute("DELETE FROM paddy_drift WHERE date=?", (date_str,))
+    rows = conn.execute(
+        """SELECT id, lat, lon, observed_at, area_m2 FROM kelp_detections
+           ORDER BY observed_at DESC""").fetchall()
+    for row in rows:
+        d = drift.drift_detection(
+            {"lat": row["lat"], "lon": row["lon"],
+             "observed_at": row["observed_at"]},
+            now_utc, cur_cells, mean_wind, ref_tides,
+            forecast_hours=config.DRIFT_FORECAST_H)
+        if not d or d["age_hours"] > config.KELP_MAX_AGE_H:
+            continue
+        n = d["now"]
+        if geo.is_land(n["lat"], n["lon"]):
+            continue                      # drifted ashore — it is not a paddy now
+        conn.execute(
+            """INSERT OR REPLACE INTO paddy_drift VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (row["id"], date_str, now_utc.isoformat(), d["age_hours"],
+             n["lat"], n["lon"], n["distance_km"], n["bearing_deg"],
+             n["uncertainty_km"], json.dumps(n["track"]),
+             json.dumps(d.get("forecast"))),
+        )
+        drifted.append({"lat": n["lat"], "lon": n["lon"],
+                        "age_hours": d["age_hours"],
+                        "uncertainty_km": n["uncertainty_km"],
+                        "area_m2": row["area_m2"]})
+    conn.commit()
+    stats["paddies_drifted"] = len(drifted)
+
     # --- Paddy probability grid ---
-    paddy_grid = paddy.build_paddy_grid(sst_breaks, convergence, report_rows)
+    paddy_grid = geo.mask_water_cells(
+        paddy.build_paddy_grid(sst_breaks, convergence, report_rows, drifted))
     stats["grid_cells"] = len(paddy_grid)
 
     # --- Persist grids ---

@@ -56,6 +56,32 @@ CREATE TABLE IF NOT EXISTS forum_reports (
     mentions_paddy INTEGER DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS kelp_detections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scene_id TEXT,
+    observed_at TEXT,        -- satellite overpass time (ISO, UTC)
+    fetched_at TEXT,
+    lat REAL, lon REAL,      -- where the satellite SAW it
+    area_m2 REAL,
+    ndvi REAL,
+    cloud_cover REAL,
+    source TEXT,             -- 'sentinel2' | 'demo'
+    UNIQUE (scene_id, lat, lon)
+);
+
+CREATE TABLE IF NOT EXISTS paddy_drift (
+    detection_id INTEGER PRIMARY KEY,
+    date TEXT,
+    computed_at TEXT,
+    age_hours REAL,
+    now_lat REAL, now_lon REAL,
+    distance_km REAL,
+    bearing_deg REAL,
+    uncertainty_km REAL,
+    track TEXT,              -- JSON [[lat,lon], ...] observed -> now
+    forecast TEXT            -- JSON drift record for the next few hours
+);
+
 CREATE TABLE IF NOT EXISTS sst_grid (
     date TEXT NOT NULL,
     lat REAL NOT NULL,
@@ -124,6 +150,8 @@ def purge_history(conn: sqlite3.Connection, days: int = config.HISTORY_DAYS) -> 
         ("current_grid", "date"),
         ("paddy_grid", "date"),
         ("forum_reports", "posted_at"),
+        ("kelp_detections", "observed_at"),
+        ("paddy_drift", "date"),
     ]:
         conn.execute(f"DELETE FROM {table} WHERE {col} < ?", (cutoff,))
     conn.commit()

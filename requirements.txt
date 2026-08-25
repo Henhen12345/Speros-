@@ -2,3 +2,9 @@ fastapi>=0.110
 uvicorn>=0.29
 requests>=2.31
 beautifulsoup4>=4.12
+
+# Satellite kelp detection (SPEROS_KELP_ENABLED=1) reads Sentinel-2 COGs.
+# Everything else runs without these; the module reports itself unavailable
+# and the pipeline carries on.
+numpy>=1.26
+rasterio>=1.3

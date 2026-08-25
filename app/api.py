@@ -6,6 +6,7 @@ Endpoints:
   GET  /api/paddy-heatmap   — paddy-probability grid for the map overlay
   GET  /api/sst-heatmap     — raw SST field (togglable layer)
   GET  /api/predict         — score an arbitrary lat/lon: paddy odds + species
+  GET  /api/paddies         — satellite kelp detections drifted to now
   GET  /api/context         — sun (first light / sunrise) + moon phase
   GET  /api/reports         — recent community reports (raw, for review)
   POST /api/reports         — manual report entry (the scraper-free path)
@@ -25,7 +26,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import astro, db, pipeline
+from . import astro, db, geo, pipeline
 from .ingest import forum
 from .scoring import species as species_rules
 
@@ -159,6 +160,65 @@ def sst_heatmap():
         conn.close()
 
 
+@app.get("/api/paddies")
+def paddies():
+    """Satellite kelp detections, each carried forward to now by the drift model.
+
+    `observed` is where the satellite actually saw the mat; `now` is the
+    model's estimate of where it is at this moment, with a 1-sigma radius;
+    `forecast` projects it a few hours further for planning the run out.
+    """
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            """SELECT k.id, k.lat AS obs_lat, k.lon AS obs_lon, k.observed_at,
+                      k.area_m2, k.ndvi, k.source, k.scene_id, k.cloud_cover,
+                      d.age_hours, d.now_lat, d.now_lon, d.distance_km,
+                      d.bearing_deg, d.uncertainty_km, d.track, d.forecast
+               FROM kelp_detections k
+               JOIN paddy_drift d ON d.detection_id = k.id
+               ORDER BY d.age_hours"""
+        ).fetchall()
+        return {
+            "note": ("Kelp canopy seen from orbit (Sentinel-2 NDVI over water), "
+                     "then advected by surface current, wind leeway and tide. "
+                     "The circle is 1-sigma drift uncertainty — search it, "
+                     "don't drive to the pin."),
+            "paddies": [
+                {
+                    "id": r["id"],
+                    "observed": {"lat": r["obs_lat"], "lon": r["obs_lon"],
+                                 "at": r["observed_at"]},
+                    "area_m2": r["area_m2"], "ndvi": r["ndvi"],
+                    "source": r["source"], "scene_id": r["scene_id"],
+                    "cloud_cover": r["cloud_cover"],
+                    "age_hours": r["age_hours"],
+                    "now": {"lat": r["now_lat"], "lon": r["now_lon"],
+                            "distance_km": r["distance_km"],
+                            "bearing_deg": r["bearing_deg"],
+                            "uncertainty_km": r["uncertainty_km"]},
+                    "track": json.loads(r["track"] or "[]"),
+                    "forecast": json.loads(r["forecast"] or "null"),
+                }
+                for r in rows
+            ],
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/coastline")
+def coastline():
+    """Land polygons for the Bight, so the client can mask overlays.
+
+    The analysis grid is 0.05 deg (~5.5 km); Catalina's isthmus is under a
+    kilometre wide, so masking at grid resolution paints straight over it.
+    The client rasterises these rings at render resolution instead.
+    """
+    return {"rings": [[[round(x, 4), round(y, 4)] for x, y in ring]
+                      for ring in geo.land_rings()]}
+
+
 @app.get("/api/context")
 def daily_context():
     """Sun and moon context for the day — first light, sunrise, moon phase."""
@@ -174,6 +234,8 @@ def predict(lat: float, lon: float):
     """
     if not (31.5 <= lat <= 35.5 and -122.0 <= lon <= -116.0):
         raise HTTPException(400, "point is outside the SoCal Bight coverage area")
+    if geo.is_land(lat, lon):
+        raise HTTPException(400, "that point is on land — tap the water")
     conn = db.connect()
     try:
         db.seed_spots(conn)

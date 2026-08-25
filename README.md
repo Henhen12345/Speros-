@@ -4,8 +4,11 @@ A daily-refresh web app for Southern California spearfishing:
 
 1. **Scores dive spots** by conditions (tide, swell, wind, water temp, runoff/visibility proxy)
 2. **Estimates likely species** per spot (calico, yellowtail, white seabass, halibut, sheephead, dorado, bonito) from season + water temp + structure rules
-3. **Highlights probable kelp-paddy zones** from SST breaks + HF-radar current convergence + community reports
-4. Presents it all on a **map dashboard**, refreshed each morning
+3. **Finds kelp paddies in satellite imagery** and drifts them forward with
+   current, wind and tide to where they probably are *now*
+4. **Highlights probable kelp-paddy zones** from SST breaks + current
+   convergence + satellite detections + community reports
+5. Presents it all on a **map dashboard**, refreshed each morning
 
 > This is a probability/inference tool, not a certainty tool. Visibility is
 > estimated, not measured; paddy zones are inferred, never observed.
@@ -44,8 +47,20 @@ python -m unittest tests.test_smoke -v
 Map-first, mobile-friendly, dark by default (you open this before dawn) with a
 light theme for reading the phone in full sun.
 
+- **Real basemaps** — satellite imagery, a bathymetry chart (depth contours,
+  the one basemap that tells a diver something), streets, or dark. Esri and
+  OSM rather than Google, whose tiles are not licensed for use outside the
+  Google Maps API.
 - **Score markers** — every spot prints its 0–100 conditions score right on the
   pin, sized by score. Click for the full breakdown.
+- **Species mix on every spot** — a composition bar showing what share of the
+  likely encounter each species makes up ("23% calico, 18% yellowtail…"),
+  with the raw likelihood scores and their reasoning underneath. Colors are
+  bound to the species, so they stay put as you move between spots.
+- **Kelp paddies, drifted to now** — each satellite detection draws a hollow
+  ring where the satellite saw it, a dashed track for the modelled drift, a
+  filled mark at the estimated current position, and a circle for the search
+  radius. Click one for the full drift solution.
 - **Tap any water to scout it** — click anywhere in the Bight and the panel
   answers *what's likely swimming here*: paddy probability with its three
   drivers, sea temp, current, and every species ranked with its reasoning.
@@ -56,7 +71,8 @@ light theme for reading the phone in full sun.
   today".
 - **Overlays** — paddy-probability zones or a sea-temperature field that
   auto-scales to the day's own range so the breaks actually show, each with a
-  scale legend.
+  scale legend. Rendered as a smooth continuous field (a Mercator-correct
+  canvas overlay), not per-cell squares, and cut off at the real coastline.
 - **Per-spot detail** — weighted component bars, a wind/swell compass drawn
   against the coastline the spot faces, species likelihoods with reasons,
   today's tide curve with the dive window shaded and *now* marked, and a
@@ -102,7 +118,9 @@ API usage polite and free.
 | Rain → runoff | Open-Meteo, trailing 72 h precipitation per spot | `app/ingest/marine_weather.py` |
 | SST + temp breaks | MUR SST via NOAA CoastWatch ERDDAP, gradient magnitude per 0.05° cell | `app/ingest/sst.py` |
 | Surface currents → convergence | 6 km US West Coast HF radar via ERDDAP, divergence field | `app/ingest/currents.py` |
+| Kelp canopy | Sentinel-2 L2A via Earth Search STAC (free, no key); NDVI over water | `app/ingest/kelp.py` |
 | Community reports | Manual entry (default) or optional polite Bloodydecks scraper | `app/ingest/forum.py` |
+| Coastline | Natural Earth 1:10m, clipped and shipped locally | `app/geo.py` |
 
 ### Scoring
 
@@ -112,9 +130,53 @@ API usage polite and free.
 - **Species:** rule tables in `app/scoring/species.py` — season windows, temp
   bands, structure affinities; pelagics get a boost near paddy-probability
   zones. Tune the tables to taste; the pipeline applies them to live data.
-- **Paddy grid:** per 0.05° cell, SST-break 0.45 + convergence 0.35 +
-  time-decayed report density 0.20 (36 h half-life — a 5-day-old report
-  barely counts). Rendered as a probability heatmap, not pins.
+- **Paddy grid:** per 0.05° cell, SST-break 0.30 + convergence 0.25 +
+  drifted satellite detections 0.30 + time-decayed report density 0.15.
+  A detection spreads over its own drift uncertainty, so a fresh one is a
+  tight confident blob and a two-day-old one is a wide weak smear.
+  Rendered as a probability field, not pins.
+
+### Finding kelp paddies in satellite imagery
+
+Surface kelp is one of the few things you can see directly from orbit: the
+canopy floats and reflects strongly in the near infrared, so a plain NDVI
+over water separates it from sea almost trivially. `app/ingest/kelp.py`
+searches the Earth Search STAC API for recent low-cloud Sentinel-2 scenes,
+reads the red and NIR bands as decimated COG overviews (a few MB, not a few
+GB), thresholds NDVI over water, rejects glint and cloud, and labels the
+connected components into discrete paddies with a centroid, an area and the
+overpass time.
+
+Enable it with `SPEROS_KELP_ENABLED=1` (needs numpy + rasterio).
+
+### Drifting a paddy to now
+
+A detection is a sighting with a timestamp, and kelp moves — so a raw
+detection is close to useless by the time you read it. `app/scoring/drift.py`
+integrates it forward:
+
+| Term | Model |
+|---|---|
+| Surface current | HF-radar field, sampled along the track — the dominant term |
+| Wind leeway | 1.2% of wind speed, deflected 10° right of downwind (a paddy floats mostly submerged, so it takes little wind) |
+| Stokes drift | a further 1% of wind speed |
+| Tide | from the rate of change of the tide curve, oscillating along the local flood/ebb axis; mostly cancels over a cycle but moves the mat *within* one |
+
+RK4 integration at 20-minute steps, from the overpass to now, then a further
+six hours ahead for planning. Uncertainty grows with elapsed time from
+current-field error and leeway spread, so the output is always a **search
+circle, not a pin** — a fresh detection lands inside ±1.5 km, a two-day-old
+one inside ±11 km.
+
+### Keeping everything off dry land
+
+The analysis grid is a lat-lon box, so about a third of its cells fall on
+land. `app/geo.py` carries the clipped Natural Earth coastline and masks
+every grid product before storage, `/api/predict` refuses taps on land, and
+the map masks the overlay a second time at *render* resolution — the
+0.05° grid is coarser than Catalina's isthmus, so grid-level masking alone
+paints straight across it. A test asserts no seeded spot sits on land or on
+the beach.
 
 ### Storage
 
@@ -128,6 +190,8 @@ SQLite (`data/speros.db`), rolling 14-day history: `spots`,
 - `GET /api/spots/{id}` — component breakdown, species likelihoods, tides, 14-day trend
 - `GET /api/predict?lat=&lon=` — score an arbitrary patch of water: paddy odds
   and their drivers, SST, current, and ranked species likelihood
+- `GET /api/paddies` — satellite kelp detections with their drift solutions
+- `GET /api/coastline` — land rings, for client-side overlay masking
 - `GET /api/context` — first light, sunrise/sunset, moon phase, spring vs neap
 - `GET /api/paddy-heatmap` — paddy-probability cells
 - `GET /api/sst-heatmap` — raw SST field
@@ -148,7 +212,16 @@ doubt, leave it off and type in what you read.
 
 ## Known limitations
 
-- No public feed gives live paddy locations — the heatmap is inference.
+- Satellite kelp detection only sees the water on days with a recent,
+  low-cloud overpass. Sentinel-2 revisits every ~5 days; marine layer is
+  common in the mornings. No detection does not mean no kelp.
+- Drift is a model, not a track. It assumes the mat stays intact and that the
+  current near it resembles the last HF-radar analysis. Both assumptions get
+  weaker with age, which is what the growing search radius represents.
+- NDVI over water also likes boat wakes, sun glint and dense surface algae.
+  Glint and cloud are filtered, but treat a lone detection as a lead.
+- The paddy-probability field is still inference — the heatmap and the
+  detections are different things and are drawn differently on purpose.
 - MUR SST lags ~1 day; HFR coverage has gaps far offshore (weights renormalize).
 - Visibility is a proxy from swell/wind/runoff, not a measurement.
 - Seeded spots include MPA warnings in their notes, but **you** are

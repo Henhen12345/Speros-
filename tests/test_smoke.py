@@ -195,5 +195,157 @@ class TestPredictEndpoint(unittest.TestCase):
         self.assertIn("moon", d)
         self.assertIn("sunrise", d["sun"])
 
+    def test_land_tap_is_rejected(self):
+        r = self.client.get("/api/predict", params={"lat": 33.39, "lon": -118.42})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("land", r.json()["detail"])
+
+    def test_paddies_carry_a_drift_solution(self):
+        d = self.client.get("/api/paddies").json()
+        self.assertTrue(d["paddies"], "demo run should produce paddies")
+        p = d["paddies"][0]
+        for key in ("observed", "now", "track", "age_hours"):
+            self.assertIn(key, p)
+        self.assertGreaterEqual(p["now"]["uncertainty_km"], 0)
+        self.assertGreaterEqual(len(p["track"]), 2)
+
+    def test_grid_endpoints_contain_no_land_cells(self):
+        from app import geo
+        for path, idx in (("/api/paddy-heatmap", None), ("/api/sst-heatmap", None)):
+            cells = self.client.get(path).json()["cells"]
+            self.assertTrue(cells, path)
+            on_land = [c for c in cells if geo.is_land(c[0], c[1])]
+            self.assertEqual(on_land, [], f"{path} has {len(on_land)} land cells")
+
+    def test_coastline_endpoint(self):
+        d = self.client.get("/api/coastline").json()
+        self.assertGreaterEqual(len(d["rings"]), 5)
+        self.assertGreaterEqual(len(d["rings"][0]), 4)
+
+
+class TestLandMask(unittest.TestCase):
+    """Overlays and spots must never land on dry ground."""
+
+    def test_known_land_and_water_points(self):
+        from app import geo
+        land = [(33.39, -118.42, "Catalina interior"),
+                (33.44, -118.50, "Catalina isthmus"),
+                (32.90, -118.50, "San Clemente Island"),
+                (34.05, -118.24, "downtown LA"),
+                (34.01, -119.75, "Santa Cruz Island"),
+                (33.475, -119.037, "Santa Barbara Island")]
+        water = [(33.55, -118.20, "Catalina channel"),
+                 (33.47, -118.03, "14 Mile Bank"),
+                 (32.691, -117.265, "Point Loma kelp"),
+                 (32.80, -118.60, "open ocean")]
+        for lat, lon, name in land:
+            self.assertTrue(geo.is_land(lat, lon), f"{name} should be land")
+        for lat, lon, name in water:
+            self.assertTrue(geo.is_water(lat, lon), f"{name} should be water")
+
+    def test_no_seeded_spot_sits_on_land(self):
+        from app import config, geo
+        spots = json.loads(config.SPOTS_FILE.read_text())
+        on_land = [s["id"] for s in spots if geo.is_land(s["lat"], s["lon"])]
+        self.assertEqual(on_land, [], f"spots on land: {on_land}")
+
+    def test_seeded_spots_are_actually_offshore(self):
+        from app import config, geo
+        spots = json.loads(config.SPOTS_FILE.read_text())
+        beached = [(s["id"], geo.distance_to_land_km(s["lat"], s["lon"]))
+                   for s in spots
+                   if geo.distance_to_land_km(s["lat"], s["lon"]) < 0.2]
+        self.assertEqual(beached, [], f"spots on the beach: {beached}")
+
+    def test_mask_water_cells_drops_land(self):
+        from app import geo
+        cells = {(33.39, -118.42): 1.0, (33.55, -118.20): 2.0}
+        kept = geo.mask_water_cells(cells)
+        self.assertEqual(list(kept), [(33.55, -118.20)])
+
+
+class TestDrift(unittest.TestCase):
+    """The paddy drift physics, checked against hand-computable cases."""
+
+    def setUp(self):
+        from datetime import datetime, timezone
+        self.t0 = datetime(2026, 8, 25, 12, 0, tzinfo=timezone.utc)
+        self.no_wind = {"speed_ms": None, "dir_deg": None}
+
+    def test_pure_current_moves_the_expected_distance(self):
+        from datetime import timedelta
+        from app.scoring import drift
+        # 0.5 m/s east for 6 h = 10.8 km
+        grid = {(33.5, round(-118.5 + i*0.1, 3)): (0.5, 0.0) for i in range(8)}
+        r = drift.advect(33.5, -118.5, self.t0, self.t0 + timedelta(hours=6),
+                         grid, self.no_wind, [])
+        self.assertAlmostEqual(r["distance_km"], 10.8, delta=0.3)
+        self.assertAlmostEqual(r["bearing_deg"], 90, delta=3)
+
+    def test_wind_leeway_pushes_downwind_and_right(self):
+        from datetime import timedelta
+        from app.scoring import drift
+        # wind FROM the west -> paddy goes east, deflected right of downwind
+        r = drift.advect(33.5, -118.5, self.t0, self.t0 + timedelta(hours=6),
+                         {}, {"speed_ms": 10.0, "dir_deg": 270.0}, [])
+        self.assertGreater(r["distance_km"], 3.0)
+        self.assertAlmostEqual(r["bearing_deg"], 100, delta=6)
+
+    def test_tide_alone_cancels_over_a_full_cycle(self):
+        from datetime import datetime, timezone
+        from app.scoring import drift
+        tides = [{"time": "2026-08-25 00:00", "height_ft": 0.5, "type": "L"},
+                 {"time": "2026-08-25 06:00", "height_ft": 5.5, "type": "H"},
+                 {"time": "2026-08-25 12:00", "height_ft": 0.5, "type": "L"}]
+        r = drift.advect(
+            33.5, -118.5,
+            datetime(2026, 8, 25, 0, 0, tzinfo=timezone.utc),
+            datetime(2026, 8, 25, 12, 0, tzinfo=timezone.utc),
+            {}, self.no_wind, tides)
+        self.assertLess(r["distance_km"], 0.5)
+
+    def test_uncertainty_grows_with_age(self):
+        from datetime import timedelta
+        from app.scoring import drift
+        grid = {(33.5, -118.5): (0.2, 0.1)}
+        short = drift.advect(33.5, -118.5, self.t0, self.t0+timedelta(hours=2),
+                             grid, {"speed_ms": 6.0, "dir_deg": 270.0}, [])
+        long_ = drift.advect(33.5, -118.5, self.t0, self.t0+timedelta(hours=24),
+                             grid, {"speed_ms": 6.0, "dir_deg": 270.0}, [])
+        self.assertGreater(long_["uncertainty_km"], short["uncertainty_km"] * 3)
+
+    def test_stationary_when_nothing_is_moving(self):
+        from datetime import timedelta
+        from app.scoring import drift
+        r = drift.advect(33.5, -118.5, self.t0, self.t0+timedelta(hours=6),
+                         {}, self.no_wind, [])
+        self.assertEqual(r["distance_km"], 0.0)
+
+
+class TestKelpScoring(unittest.TestCase):
+    def test_fresh_detection_outweighs_a_stale_one(self):
+        from app.scoring import paddy
+        fresh = [{"lat": 33.4, "lon": -118.1, "age_hours": 2, "uncertainty_km": 1.0}]
+        stale = [{"lat": 33.4, "lon": -118.1, "age_hours": 60, "uncertainty_km": 12.0}]
+        self.assertGreater(paddy.kelp_density(fresh, 33.4, -118.1),
+                           paddy.kelp_density(stale, 33.4, -118.1))
+
+    def test_detection_past_max_age_is_ignored(self):
+        from app import config
+        from app.scoring import paddy
+        old = [{"lat": 33.4, "lon": -118.1,
+                "age_hours": config.KELP_MAX_AGE_H + 5, "uncertainty_km": 2.0}]
+        self.assertEqual(paddy.kelp_density(old, 33.4, -118.1), 0.0)
+
+    def test_kelp_term_participates_in_the_blend(self):
+        from app.scoring import paddy
+        without = paddy.build_paddy_grid({(33.4, -118.1): 0.2}, {}, [], [])
+        with_ = paddy.build_paddy_grid(
+            {(33.4, -118.1): 0.2}, {}, [],
+            [{"lat": 33.4, "lon": -118.1, "age_hours": 1, "uncertainty_km": 1.0}])
+        self.assertGreater(with_[(33.4, -118.1)]["score"],
+                           without[(33.4, -118.1)]["score"])
+
+
 if __name__ == "__main__":
     unittest.main()

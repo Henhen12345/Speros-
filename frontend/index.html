@@ -108,6 +108,16 @@ button, select, input { font: inherit; color: inherit; }
   padding:5px 10px; border-radius:5px; cursor:pointer;
 }
 #layerctl .seg button[aria-pressed="true"] { background:var(--accent); color:#fff; font-weight:600; }
+#layerctl .subrow { display:flex; align-items:center; gap:7px; margin-top:7px;
+  font-size:11px; color:var(--ink-2); }
+#layerctl .subrow label { display:flex; align-items:center; gap:5px; cursor:pointer; }
+#basectl { top:12px; left:50%; transform:translateX(-50%); padding:5px; }
+#basectl .seg { display:flex; gap:2px; background:var(--surface-2);
+  border-radius:7px; padding:2px; }
+#basectl .seg button { border:none; background:none; color:var(--ink-2);
+  font-size:11px; padding:5px 9px; border-radius:5px; cursor:pointer; }
+#basectl .seg button[aria-pressed="true"] { background:var(--accent); color:#fff;
+  font-weight:600; }
 #scalelegend { margin-top:8px; font-size:10.5px; color:var(--muted); }
 #scalelegend .ramp { display:flex; height:9px; border-radius:3px; overflow:hidden; border:1px solid var(--border); }
 #scalelegend .ramp i { flex:1; }
@@ -149,6 +159,33 @@ button, select, input { font: inherit; color: inherit; }
 }
 .leaflet-tooltip { padding:5px 9px; }
 .leaflet-tooltip::before { display:none; }
+.heat-img { image-rendering:auto; mix-blend-mode:screen; }
+:root[data-theme="light"] .heat-img { mix-blend-mode:multiply; }
+/* over photographic imagery, screen/multiply both wash out — composite plainly */
+body[data-basemap="satellite"] .heat-img { mix-blend-mode:normal; opacity:.78; }
+
+.paddy-mark {
+  border-radius:50%; border:2px solid var(--surface);
+  box-shadow:0 1px 5px rgba(0,0,0,.6);
+}
+.paddy-mark.fresh { animation:pulse 2.4s ease-in-out infinite; }
+@keyframes pulse {
+  0%,100% { box-shadow:0 1px 5px rgba(0,0,0,.6), 0 0 0 0 rgba(46,204,113,.55); }
+  50%     { box-shadow:0 1px 5px rgba(0,0,0,.6), 0 0 0 7px rgba(46,204,113,0); }
+}
+
+/* species mix: 2px surface gaps between segments, never borders */
+.mix { display:flex; height:15px; border-radius:5px; overflow:hidden; gap:2px;
+       background:var(--surface); }
+.mix .seg { display:block; border-radius:2px; min-width:2px; }
+.mixkey { display:grid; grid-template-columns:1fr 1fr; gap:3px 12px; margin-top:9px; }
+.mixkey .mk { display:flex; align-items:center; gap:6px; font-size:11px; }
+.mixkey .sw { width:9px; height:9px; border-radius:2.5px; flex-shrink:0; }
+.mixkey .nm { color:var(--ink-2); overflow:hidden; text-overflow:ellipsis;
+              white-space:nowrap; }
+.mixkey .pc { margin-left:auto; font-variant-numeric:tabular-nums;
+              color:var(--ink); font-weight:600; }
+
 .pin-report {
   width:13px; height:13px; border-radius:50%; background:var(--warn);
   border:2px solid var(--surface); box-shadow:0 1px 4px rgba(0,0,0,.5);
@@ -317,6 +354,13 @@ textarea#reptext {
           <button data-layer="none" aria-pressed="false">Off</button>
         </div>
         <div id="scalelegend"></div>
+        <div class="subrow">
+          <label><input type="checkbox" id="tg-paddies" checked>🌿 Kelp paddies</label>
+        </div>
+      </div>
+
+      <div class="mapctl" id="basectl">
+        <div class="seg" role="group" aria-label="Basemap"></div>
       </div>
 
       <div class="mapctl" id="focusctl">
@@ -376,6 +420,17 @@ function rescaleSST(cells) {
   SST_MIN_F = Math.floor(lo); SST_MAX_F = Math.ceil(hi);
 }
 
+/* Species colors are bound to the SPECIES, never to its rank in today's
+   list — filtering or reordering must not repaint them. Validated as an
+   adjacent-pair categorical set on both surfaces. */
+const SPECIES_COLORS = {
+  dark:  { yellowtail:'#3987e5', calico_bass:'#d95926', white_seabass:'#199e70',
+           halibut:'#c98500', sheephead:'#d55181', bonito:'#008300', dorado:'#9085e9' },
+  light: { yellowtail:'#2a78d6', calico_bass:'#eb6834', white_seabass:'#1baf7a',
+           halibut:'#eda100', sheephead:'#e87ba4', bonito:'#008300', dorado:'#4a3aa7' }
+};
+const speciesColor = k => (SPECIES_COLORS[S.theme] || SPECIES_COLORS.dark)[k] || 'var(--muted)';
+
 const SPECIES_EMOJI = {
   yellowtail:'🟡', calico_bass:'🐟', white_seabass:'👻', halibut:'🥞',
   sheephead:'🐡', dorado:'🌈', bonito:'⚡'
@@ -404,6 +459,8 @@ async function api(path, opts) {
 /* ---------- app state ---------- */
 const S = {
   spots: [], date: null, ctx: null, focus: '', layer: 'paddy',
+  basemap: localStorage.getItem('speros.basemap') || 'satellite',
+  paddies: [], showPaddies: true,
   cvd: localStorage.getItem('speros.cvd') === '1',
   theme: localStorage.getItem('speros.theme') || 'dark',
   selected: null, view: 'list',
@@ -452,21 +509,53 @@ const map = L.map('map', { zoomControl:false, attributionControl:true })
 map.attributionControl.setPrefix('');
 L.control.zoom({ position:'bottomleft' }).addTo(map);
 
+/* Basemaps. All key-free and usable under their own terms — Google's tiles
+   are not, outside the Google Maps API, so Esri and OSM are used instead.
+   Esri Ocean is here because it carries bathymetry contours, which is the
+   one basemap that actually tells a diver something. */
+const BASEMAPS = {
+  satellite: {
+    label: 'Satellite',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics',
+    maxZoom: 17, dim: 0
+  },
+  ocean: {
+    label: 'Bathymetry',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Ocean basemap &copy; Esri, GEBCO, NOAA',
+    maxZoom: 13, dim: 0
+  },
+  streets: {
+    label: 'Streets',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors', maxZoom: 18, dim: 0
+  },
+  dark: {
+    label: 'Dark',
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; OpenStreetMap, &copy; CARTO', maxZoom: 14, dim: .15
+  }
+};
+
 let tiles = null;
 function setTiles() {
   if (tiles) map.removeLayer(tiles);
-  const style = S.theme === 'dark' ? 'dark_all' : 'light_all';
-  tiles = L.tileLayer(`https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png`,
-    { attribution:'&copy; OpenStreetMap, &copy; CARTO', maxZoom:14, opacity: S.theme==='dark'?.85:1 })
+  const b = BASEMAPS[S.basemap] || BASEMAPS.satellite;
+  tiles = L.tileLayer(b.url, { attribution:b.attribution, maxZoom:b.maxZoom })
     .addTo(map);
-  // No basemap (offline / blocked CDN)? Markers and overlays still work — the
+  tiles.setZIndex(0);
+  // No basemap (offline / blocked host)? Markers and overlays still work — the
   // sea-colored plane behind them is a deliberate fallback, not a broken map.
   tiles.on('tileerror', () => { map.getContainer().dataset.tiles = 'offline'; });
-  tiles.getContainer() && (tiles.getContainer().style.filter =
-    S.theme === 'dark' ? 'saturate(.55)' : 'saturate(.75)');
+  const c = tiles.getContainer();
+  if (c) c.style.filter = b.dim ? `brightness(${1 - b.dim})` : 'none';
+  // Over imagery the panel chrome needs a darker scrim behind the labels
+  document.body.dataset.basemap = S.basemap;
 }
 
 const heatLayer   = L.layerGroup().addTo(map);
+const paddyLayer  = L.layerGroup().addTo(map);
 const spotLayer   = L.layerGroup().addTo(map);
 const reportLayer = L.layerGroup().addTo(map);
 let markers = {}, scoutMarker = null;
@@ -516,27 +605,137 @@ function highlightSelected() {
   if (m) { const n = m.getElement()?.querySelector('.spot-marker'); n && n.classList.add('sel'); }
 }
 
-/* ---------- overlays ---------- */
+/* ---------- overlays ----------
+   The grid used to be drawn as one L.rectangle per 0.05 deg cell, which
+   looked like a chessboard laid over the ocean. It is now rasterised into
+   a single canvas and placed as an image overlay, so the field reads as a
+   continuous gradient. Rows are generated in Mercator Y (not linear
+   latitude) because that is how Leaflet stretches an image overlay — doing
+   it linearly misregisters the field by a couple of km at the edges.       */
 let paddyCells = [], sstCells = [];
-const HALF = 0.025;   // grid cells are 0.05°
+
+const mercY    = lat => Math.log(Math.tan(Math.PI/4 + lat*Math.PI/360));
+const invMercY = y   => (Math.atan(Math.exp(y)) - Math.PI/4) * 360/Math.PI;
+
+function buildField(cells, valueIdx) {
+  if (!cells.length) return null;
+  const lats = [...new Set(cells.map(c => c[0]))].sort((a,b) => a-b);
+  const lons = [...new Set(cells.map(c => c[1]))].sort((a,b) => a-b);
+  const key = (a,b) => a.toFixed(3) + '|' + b.toFixed(3);
+  const vals = new Map();
+  for (const c of cells) if (c[valueIdx] != null) vals.set(key(c[0], c[1]), c[valueIdx]);
+  const dLat = lats.length > 1 ? lats[1]-lats[0] : 0.05;
+  const dLon = lons.length > 1 ? lons[1]-lons[0] : 0.05;
+  return {
+    lats, lons, dLat, dLon,
+    latMin: lats[0], latMax: lats[lats.length-1],
+    lonMin: lons[0], lonMax: lons[lons.length-1],
+    /* Bilinear, but land and gaps have no value at all — so each corner
+       contributes only if present and `cover` reports how much of the
+       stencil was real data. That makes the field fade out at the
+       coastline instead of ending on a hard edge. */
+    sample(lat, lon) {
+      const fi = (lat - this.latMin) / dLat, fj = (lon - this.lonMin) / dLon;
+      const i0 = Math.floor(fi), j0 = Math.floor(fj);
+      const ti = fi - i0, tj = fj - j0;
+      let acc = 0, wsum = 0, cover = 0;
+      for (const [di, dj, w] of [[0,0,(1-ti)*(1-tj)], [0,1,(1-ti)*tj],
+                                 [1,0,ti*(1-tj)],     [1,1,ti*tj]]) {
+        const la = this.lats[i0+di], lo = this.lons[j0+dj];
+        if (la == null || lo == null) continue;
+        const v = vals.get(key(la, lo));
+        if (v == null) continue;
+        acc += v * w; wsum += w; cover += w;
+      }
+      return wsum > 0 ? { v: acc / wsum, cover } : null;
+    }
+  };
+}
+
+/* Land mask, rasterised at the same size as the heat canvas.
+   Testing every output pixel against the polygons directly would be ~10^8
+   operations per redraw; filling the rings into a canvas once and reading
+   back the alpha channel is the same answer, effectively instantly. Cached
+   per canvas size. */
+let coastRings = [];
+const _maskCache = new Map();
+
+function landMask(W, H, yTop, yBot, lonLo, lonHi) {
+  const ck = `${W}x${H}|${yTop.toFixed(4)}|${lonLo.toFixed(4)}`;
+  if (_maskCache.has(ck)) return _maskCache.get(ck);
+  if (!coastRings.length) return null;
+
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.beginPath();
+  for (const ring of coastRings) {
+    ring.forEach(([lon, lat], i) => {
+      const x = (lon - lonLo) / (lonHi - lonLo) * W;
+      const y = (mercY(lat) - yTop) / (yBot - yTop) * H;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.closePath();
+  }
+  ctx.fill('evenodd');
+  const data = ctx.getImageData(0, 0, W, H).data;
+  const mask = new Uint8Array(W * H);
+  for (let i = 0; i < mask.length; i++) mask[i] = data[i*4 + 3] > 40 ? 1 : 0;
+  _maskCache.set(ck, mask);
+  return mask;
+}
+
+function heatImage(field, colorFn, alphaFn, px = 560) {
+  const yTop = mercY(field.latMax + field.dLat/2);
+  const yBot = mercY(field.latMin - field.dLat/2);
+  const lonLo = field.lonMin - field.dLon/2, lonHi = field.lonMax + field.dLon/2;
+  const aspect = (yTop - yBot) / ((lonHi - lonLo) * Math.PI/180);
+  const W = px, H = Math.max(16, Math.round(px * aspect));
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(W, H);
+  const rgb = hex => { const n = parseInt(hex.slice(1), 16);
+    return [(n>>16)&255, (n>>8)&255, n&255]; };
+  const mask = landMask(W, H, yTop, yBot, lonLo, lonHi);
+
+  for (let j = 0; j < H; j++) {
+    const lat = invMercY(yTop + ((j + 0.5) / H) * (yBot - yTop));
+    for (let i = 0; i < W; i++) {
+      const lon = lonLo + ((i + 0.5) / W) * (lonHi - lonLo);
+      const o = (j * W + i) * 4;
+      if (mask && mask[j * W + i]) { img.data[o+3] = 0; continue; }  // land
+      const s = field.sample(lat, lon);
+      if (!s || s.cover < 0.05) { img.data[o+3] = 0; continue; }
+      const [r, g, bl] = rgb(colorFn(s.v));
+      img.data[o] = r; img.data[o+1] = g; img.data[o+2] = bl;
+      img.data[o+3] = Math.round(255 * alphaFn(s.v) * Math.min(1, s.cover * 1.4));
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return { url: cv.toDataURL('image/png'),
+           bounds: [[field.latMin - field.dLat/2, lonLo],
+                    [field.latMax + field.dLat/2, lonHi]] };
+}
 
 function drawHeat() {
   heatLayer.clearLayers();
-  if (S.layer === 'paddy') {
-    for (const [lat, lon, score] of paddyCells) {
-      if (score < 0.45) continue;                    // below this it is noise, not a zone
-      L.rectangle([[lat-HALF, lon-HALF],[lat+HALF, lon+HALF]], {
-        stroke:false, fillColor: rampPick(PADDY_RAMP, score),
-        fillOpacity: 0.22 + score*0.34, interactive:false
-      }).addTo(heatLayer);
-    }
-  } else if (S.layer === 'sst') {
-    for (const [lat, lon, sst] of sstCells) {
-      if (sst == null) continue;
-      L.rectangle([[lat-HALF, lon-HALF],[lat+HALF, lon+HALF]], {
-        stroke:false, fillColor: sstColor(sst), fillOpacity:.46, interactive:false
-      }).addTo(heatLayer);
-    }
+  let out = null;
+  if (S.layer === 'paddy' && paddyCells.length) {
+    const f = buildField(paddyCells, 2);
+    if (f) out = heatImage(f,
+      v => rampPick(PADDY_RAMP, clamp(v, 0, .999)),
+      // fades in from nothing rather than switching on at a threshold
+      v => v < 0.30 ? 0 : Math.min(0.72, (v - 0.30) * 1.5));
+  } else if (S.layer === 'sst' && sstCells.length) {
+    const f = buildField(sstCells, 2);
+    if (f) out = heatImage(f, v => sstColor(v), () => 0.55);
+  }
+  if (out) {
+    L.imageOverlay(out.url, out.bounds,
+      { opacity:1, interactive:false, className:'heat-img' })
+      .addTo(heatLayer);
   }
   drawScaleLegend();
 }
@@ -566,7 +765,134 @@ function drawKeyLegend() {
       `<div class="row"><span class="dot" style="background:${c};color:${inkOn(c)}">${glyph||''}</span>
        <span>${lab}${!S.cvd&&words[i]?' · '+words[i]:''}</span></div>`).join('') +
     `<div class="row" style="margin-top:6px"><span class="dot" style="background:${
-      STATUS.warn};width:11px;height:11px"></span><span>community report</span></div>`;
+      STATUS.warn};width:11px;height:11px"></span><span>community report</span></div>
+     <div class="row"><span class="dot" style="background:#2ecc71;width:11px;height:11px"></span>
+       <span>kelp paddy (drifted)</span></div>`;
+}
+
+/* ---------- satellite kelp paddies, drifted to now ----------
+   Three marks per paddy, because they mean three different things:
+   a hollow ring where the satellite actually SAW it, a dashed track for
+   the modelled drift since then, and a filled mark plus an uncertainty
+   circle for where it probably is now. The circle is the honest part —
+   you search it, you don't drive to the pin.                            */
+function paddyAgeColor(h) {
+  return rampPick(['#2ecc71','#7ed957','#eda100','#e08c3a','#c96a2a'],
+                  clamp(h / 48, 0, .999));
+}
+
+function drawPaddies() {
+  paddyLayer.clearLayers();
+  if (!S.showPaddies) return;
+  for (const p of S.paddies) {
+    const col = paddyAgeColor(p.age_hours);
+    const fresh = p.age_hours <= 12;
+
+    if (p.track && p.track.length > 1) {
+      L.polyline(p.track, { color:col, weight:2, opacity:.75,
+        dashArray:'4 4', interactive:false }).addTo(paddyLayer);
+    }
+    L.circleMarker([p.observed.lat, p.observed.lon], {
+      radius:4, color:col, weight:1.5, fillOpacity:0, interactive:false
+    }).addTo(paddyLayer);
+
+    // 1-sigma drift uncertainty
+    L.circle([p.now.lat, p.now.lon], {
+      radius: Math.max(300, p.now.uncertainty_km * 1000),
+      color:col, weight:1, opacity:.55, fillColor:col, fillOpacity:.10,
+      interactive:false
+    }).addTo(paddyLayer);
+
+    if (p.forecast) {
+      L.polyline([[p.now.lat,p.now.lon],[p.forecast.lat,p.forecast.lon]], {
+        color:col, weight:1.5, opacity:.5, dashArray:'2 5', interactive:false
+      }).addTo(paddyLayer);
+    }
+
+    const size = clamp(9 + Math.sqrt(p.area_m2 || 1000)/14, 9, 20);
+    L.marker([p.now.lat, p.now.lon], {
+      icon: L.divIcon({ className:'', iconSize:[size,size],
+        iconAnchor:[size/2,size/2],
+        html:`<div class="paddy-mark${fresh?' fresh':''}" style="width:${size}px;
+              height:${size}px;background:${col}"></div>` }),
+      zIndexOffset: 500
+    }).bindTooltip(
+      `<b>🌿 Kelp paddy</b><br>seen ${p.age_hours.toFixed(1)} h ago ·
+       drifted ${p.now.distance_km} km ${compass(p.now.bearing_deg)}<br>
+       search radius ±${p.now.uncertainty_km} km`,
+      { direction:'top', offset:[0,-size/2-2] })
+     .on('click', e => { L.DomEvent.stopPropagation(e); openPaddy(p.id); })
+     .addTo(paddyLayer);
+  }
+}
+
+async function openPaddy(id) {
+  const p = S.paddies.find(x => x.id === id);
+  if (!p) return;
+  S.view = 'paddy'; S.selected = null; highlightSelected();
+  map.panTo([p.now.lat, p.now.lon]);
+  const col = paddyAgeColor(p.age_hours);
+  const seen = new Date(p.observed.at);
+  const conf = p.age_hours <= 12 ? 'Fresh — worth running on'
+             : p.age_hours <= 30 ? 'Aging — search wide'
+             : 'Stale — treat as a hint, not a target';
+
+  // what is likely holding under it, from the same engine the map uses
+  let species = [];
+  try {
+    const d = await api(`/api/predict?lat=${p.now.lat}&lon=${p.now.lon}`);
+    species = d.species || [];
+  } catch {}
+
+  $('#panel').innerHTML = `
+    <div class="pad">
+      <button class="backlink" id="back">← all spots</button>
+      <div class="hero">
+        <div class="fig" style="color:${col}">${p.now.distance_km}<span style="font-size:19px">km</span></div>
+        <div class="meta">
+          <span class="verdict" style="background:${col};color:${inkOn(col)}">
+            🌿 ${p.age_hours.toFixed(0)} H OLD</span>
+          <h2>Drifted kelp paddy</h2>
+          <div class="sub">${compass(p.now.bearing_deg)} of where it was seen ·
+            ±${p.now.uncertainty_km} km search radius</div>
+        </div>
+      </div>
+      <div class="summary">Sentinel-2 saw kelp canopy here at
+        <b>${seen.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</b>.
+        Surface current, wind leeway and tide have been integrated forward
+        since. ${conf}.</div>
+    </div>
+
+    <div class="sec pad">
+      <h3>Drift solution</h3>
+      <dl class="kvgrid">
+        <dt>Seen at</dt><dd>${p.observed.lat.toFixed(4)}, ${p.observed.lon.toFixed(4)}</dd>
+        <dt>Estimated now</dt><dd>${p.now.lat.toFixed(4)}, ${p.now.lon.toFixed(4)}</dd>
+        <dt>Travelled</dt><dd>${p.now.distance_km} km ${compass(p.now.bearing_deg)}</dd>
+        <dt>Mean speed</dt><dd>${(p.now.distance_km/Math.max(p.age_hours,.1)*0.54).toFixed(2)} kt</dd>
+        <dt>Search radius</dt><dd>±${p.now.uncertainty_km} km (1σ)</dd>
+        <dt>Canopy area</dt><dd>${p.area_m2 ? Math.round(p.area_m2).toLocaleString()+' m²' : '—'}</dd>
+        <dt>NDVI</dt><dd>${fmt(p.ndvi,2)}</dd>
+        <dt>Scene</dt><dd>${esc(p.scene_id||'—')}</dd>
+      </dl>
+      ${p.forecast?`<div class="why" style="margin-top:8px;font-size:11px;color:var(--muted)">
+        In ${p.forecast.hours} h it should be near
+        <b style="color:var(--ink-2)">${p.forecast.lat.toFixed(3)}, ${p.forecast.lon.toFixed(3)}</b>
+        (${p.forecast.distance_km} km further ${compass(p.forecast.bearing_deg)},
+        ±${p.forecast.uncertainty_km} km).</div>`:''}
+    </div>
+
+    ${species.length?`<div class="sec pad">
+      <h3>Likely holding under it</h3>
+      ${speciesMix(species)}
+    </div>`:''}
+
+    <div class="note" style="padding-top:4px">
+      Drift is a model, not a track. It assumes the mat stays intact and that
+      the current field near it resembles the last HF-radar analysis — both
+      get less true the older the detection.
+    </div>`;
+  $('#back').onclick = renderList;
 }
 
 /* ---------- click-anywhere scouting ---------- */
@@ -728,6 +1054,40 @@ function compassChart(windDir, windKt, swellDir, facing) {
     ${arrow(windDir, R*.62, 'var(--accent)', true)}
     <circle cx="${cx}" cy="${cy}" r="2" fill="var(--muted)"/>
   </svg>`;
+}
+
+/* Species mix: the likelihood scores normalised into "of the fish you are
+   likely to meet here, what share is each". Part-to-whole, <=6 segments,
+   2px surface gaps, legend always present with the numbers beside it —
+   so identity never rests on hue alone. */
+function speciesMix(species) {
+  const live = (species || []).filter(s => (s.score || 0) > 0);
+  if (!live.length)
+    return '<div class="empty" style="padding:8px 0">Nothing scores above zero in this water today.</div>';
+  const top = live.slice(0, 5);
+  const rest = live.slice(5);
+  const restSum = rest.reduce((a, s) => a + s.score, 0);
+  const parts = top.map(s => ({ key:s.species, label:s.label || s.species,
+                                v:s.score, color:speciesColor(s.species) }));
+  if (restSum > 0) parts.push({ key:'other', label:'Other', v:restSum,
+                                color:'var(--surface-3)' });
+  const total = parts.reduce((a, p) => a + p.v, 0) || 1;
+  parts.forEach(p => p.pct = p.v / total * 100);
+
+  return `<div class="mix" role="img" aria-label="Species mix">
+      ${parts.map(p => `<span class="seg" style="flex:${p.pct};background:${p.color}"
+        title="${esc(p.label)} ${p.pct.toFixed(0)}%"></span>`).join('')}
+    </div>
+    <div class="mixkey">
+      ${parts.map(p => `<div class="mk">
+        <span class="sw" style="background:${p.color}"></span>
+        <span class="nm">${SPECIES_EMOJI[p.key]||''} ${esc(p.label)}</span>
+        <span class="pc">${p.pct.toFixed(0)}%</span></div>`).join('')}
+    </div>
+    <div class="why" style="font-size:10.5px;color:var(--muted);margin-top:7px">
+      Share of the likely encounter mix, not a catch guarantee — it is the
+      likelihood scores below, normalised against each other.
+    </div>`;
 }
 
 function barRow(label, val, sub, color, max=100) {
@@ -900,10 +1260,10 @@ async function openSpot(id) {
 
     <div class="sec pad">
       <h3>Species likelihood${top?` · best bet ${esc(top.label)}`:''}</h3>
-      <div class="bars">${(d.species||[]).map((s,i)=>barRow(
+      ${speciesMix(d.species)}
+      <div class="bars" style="margin-top:12px">${(d.species||[]).map(s=>barRow(
         `${SPECIES_EMOJI[s.species]||''} ${s.label||s.species}`, s.score,
-        (s.reasons||[]).join(' · '),
-        i===0 ? 'var(--accent)' : 'var(--accent-soft)')).join('')}</div>
+        (s.reasons||[]).join(' · '), speciesColor(s.species))).join('')}</div>
     </div>
 
     <div class="sec pad"><h3>Tide — today</h3>${tideChart(r.tides)}</div>
@@ -960,10 +1320,10 @@ function renderScout(d) {
         at ${d.sst_c!=null?fmt(cToF(d.sst_c),0)+'°F':'unknown temp'} in ${
           new Date().toLocaleString('en-US',{month:'long'})}.
       </div>
-      <div class="bars">${(d.species||[]).map((s,i)=>barRow(
+      ${speciesMix(d.species)}
+      <div class="bars" style="margin-top:12px">${(d.species||[]).map(s=>barRow(
         `${SPECIES_EMOJI[s.species]||''} ${s.label||s.species}`, s.score,
-        (s.reasons||[]).join(' · '),
-        i===0?'var(--accent)':'var(--accent-soft)')).join('')}</div>
+        (s.reasons||[]).join(' · '), speciesColor(s.species))).join('')}</div>
     </div>
 
     <div class="sec pad">
@@ -1089,7 +1449,7 @@ function applyTheme() {
   $('#btn-theme').textContent = S.theme === 'dark' ? '☾' : '☀';
   document.querySelector('meta[name=theme-color]')
     .setAttribute('content', S.theme === 'dark' ? '#0a1620' : '#eaf0f4');
-  setTiles(); drawSpots(); drawHeat(); drawKeyLegend();
+  setTiles(); drawSpots(); drawHeat(); drawPaddies(); drawKeyLegend();
   localStorage.setItem('speros.theme', S.theme);
 }
 
@@ -1116,6 +1476,23 @@ document.querySelectorAll('#layerctl .seg button').forEach(b => {
 });
 $('#focus').onchange = e => { S.focus = e.target.value; drawSpots(); drawKeyLegend(); };
 
+$('#tg-paddies').onchange = e => { S.showPaddies = e.target.checked; drawPaddies(); };
+
+function buildBasemapSwitch() {
+  const box = document.querySelector('#basectl .seg');
+  box.innerHTML = Object.entries(BASEMAPS).map(([k, b]) =>
+    `<button data-base="${k}" aria-pressed="${k===S.basemap}">${b.label}</button>`).join('');
+  box.querySelectorAll('button').forEach(btn => {
+    btn.onclick = () => {
+      S.basemap = btn.dataset.base;
+      localStorage.setItem('speros.basemap', S.basemap);
+      box.querySelectorAll('button').forEach(x =>
+        x.setAttribute('aria-pressed', String(x === btn)));
+      setTiles(); drawHeat();
+    };
+  });
+}
+
 addEventListener('keydown', e => {
   if (e.key === 'Escape') { if (S.view !== 'list') renderList(); }
   if (e.key === '/' && document.activeElement.tagName !== 'INPUT'
@@ -1128,6 +1505,7 @@ addEventListener('keydown', e => {
    Boot
    ========================================================================== */
 async function boot() {
+  buildBasemapSwitch();
   applyTheme();
 
   const [spots, ctx] = await Promise.all([api('/api/spots'), api('/api/context')]);
@@ -1159,14 +1537,17 @@ async function boot() {
     }
   } catch {}
 
-  const [ph, sh] = await Promise.all([
+  const [ph, sh, pd, cl] = await Promise.all([
     api('/api/paddy-heatmap').catch(()=>({cells:[]})),
-    api('/api/sst-heatmap').catch(()=>({cells:[]}))
+    api('/api/sst-heatmap').catch(()=>({cells:[]})),
+    api('/api/paddies').catch(()=>({paddies:[]})),
+    api('/api/coastline').catch(()=>({rings:[]}))
   ]);
-  paddyCells = ph.cells; sstCells = sh.cells;
+  coastRings = cl.rings || [];
+  paddyCells = ph.cells; sstCells = sh.cells; S.paddies = pd.paddies || [];
   rescaleSST(sstCells);
 
-  drawHeat(); drawSpots(); drawKeyLegend(); renderList();
+  drawHeat(); drawPaddies(); drawSpots(); drawKeyLegend(); renderList();
   setTimeout(() => $('#maphint').style.opacity = 0, 6000);
 }
 

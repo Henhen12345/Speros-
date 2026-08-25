@@ -56,6 +56,18 @@ BUOYS = {
     "46219": {"name": "San Nicolas Island", "lat": 33.225, "lon": -119.882},
 }
 
+# --- Satellite kelp detection (Layer 1g) ---
+# Sentinel-2 NDVI-over-water canopy detection. Needs numpy + rasterio and
+# pulls a few MB of COG overviews per scene, so it is opt-in.
+KELP_ENABLED = os.environ.get("SPEROS_KELP_ENABLED", "0") == "1"
+KELP_LOOKBACK_DAYS = 5
+KELP_MAX_CLOUD = 25
+KELP_MAX_SCENES = 3
+# A detection older than this has drifted too far to be worth projecting.
+KELP_MAX_AGE_H = 72.0
+# How far ahead of "now" to project a paddy, for planning the run out.
+DRIFT_FORECAST_H = 6.0
+
 # --- Forum scraping (Layer 1e) ---
 # Deliberately OFF by default: it is the lowest-trust, highest-risk signal
 # and the module is built to be swappable for manual entry.
@@ -80,11 +92,14 @@ CONDITION_WEIGHTS = {
     "runoff": 0.10,
 }
 
-# Paddy-zone blend weights (spec 2c)
+# Paddy-zone blend weights (spec 2c, extended).
+# A satellite detection drifted to now is direct evidence of kelp on the
+# water, so it outweighs the inferred terms; forum posts stay lowest.
 PADDY_WEIGHTS = {
-    "sst_break": 0.45,
-    "convergence": 0.35,
-    "reports": 0.20,
+    "sst_break": 0.30,
+    "convergence": 0.25,
+    "kelp_sat": 0.30,
+    "reports": 0.15,
 }
 
 HTTP_TIMEOUT = 30

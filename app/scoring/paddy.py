@@ -69,21 +69,44 @@ def report_density(reports: list, lat: float, lon: float,
     return min(1.0, total)
 
 
+def kelp_density(paddies: list, lat: float, lon: float) -> float:
+    """Density of drifted satellite detections at a cell.
+
+    Each paddy is spread over its own drift uncertainty rather than a fixed
+    kernel — a fresh detection is a tight, confident blob; a two-day-old one
+    is a wide, weak smear, which is exactly how the evidence degrades.
+    """
+    total = 0.0
+    for p in paddies:
+        age_h = p.get("age_hours", 0.0) or 0.0
+        if age_h > config.KELP_MAX_AGE_H:
+            continue
+        sigma_deg = max(0.02, (p.get("uncertainty_km", 2.0) or 2.0) / 111.0)
+        d2 = (p["lat"] - lat) ** 2 + (p["lon"] - lon) ** 2
+        # confidence decays with age on top of the spatial spread
+        conf = 0.5 ** (age_h / 30.0)
+        total += conf * math.exp(-d2 / (2 * sigma_deg ** 2))
+    return min(1.0, total)
+
+
 def build_paddy_grid(sst_breaks: dict, convergence: dict,
-                     reports: list) -> dict:
+                     reports: list, paddies: list = None) -> dict:
     """Return {(lat, lon): {"score": s, "components": {...}}} over the Bight."""
     lats, lons = _grid_axes()
+    paddies = paddies or []
     out = {}
     for lat in lats:
         for lon in lons:
             comps = {
                 "sst_break": _nearest(sst_breaks, lat, lon),
                 "convergence": _nearest(convergence, lat, lon),
+                "kelp_sat": kelp_density(paddies, lat, lon) if paddies else None,
                 "reports": report_density(reports, lat, lon) if reports else None,
             }
             weights = {
                 "sst_break": config.PADDY_WEIGHTS["sst_break"],
                 "convergence": config.PADDY_WEIGHTS["convergence"],
+                "kelp_sat": config.PADDY_WEIGHTS["kelp_sat"],
                 "reports": config.PADDY_WEIGHTS["reports"],
             }
             acc = wsum = 0.0

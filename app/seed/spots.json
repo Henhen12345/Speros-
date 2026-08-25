@@ -3,26 +3,39 @@
     "id": "la-jolla-cove",
     "name": "La Jolla Cove / Marine Room edge",
     "lat": 32.8555,
-    "lon": -117.2610,
+    "lon": -117.261,
     "region": "San Diego",
     "tide_station": "la_jolla",
     "buoy": "46086",
-    "depth_ft": [10, 45],
-    "structure": ["kelp_bed", "reef"],
+    "depth_ft": [
+      10,
+      45
+    ],
+    "structure": [
+      "kelp_bed",
+      "reef"
+    ],
     "swell_exposure": "W",
     "runoff_risk": 0.2,
-    "notes": "Check MPA boundaries — the cove itself is a reserve; legal take is south/outside. Classic calico and sheephead ground."
+    "notes": "Check MPA boundaries \u2014 the cove itself is a reserve; legal take is south/outside. Classic calico and sheephead ground."
   },
   {
     "id": "point-loma-kelp",
     "name": "Point Loma kelp beds",
-    "lat": 32.6910,
-    "lon": -117.2650,
+    "lat": 32.691,
+    "lon": -117.265,
     "region": "San Diego",
     "tide_station": "la_jolla",
     "buoy": "46086",
-    "depth_ft": [20, 70],
-    "structure": ["kelp_bed", "reef", "dropoff"],
+    "depth_ft": [
+      20,
+      70
+    ],
+    "structure": [
+      "kelp_bed",
+      "reef",
+      "dropoff"
+    ],
     "swell_exposure": "W",
     "runoff_risk": 0.3,
     "notes": "Big kelp forest; outer edge holds yellowtail in summer, white seabass in spring squid runs."
@@ -30,13 +43,19 @@
   {
     "id": "sunset-cliffs",
     "name": "Sunset Cliffs",
-    "lat": 32.7230,
-    "lon": -117.2570,
+    "lat": 32.723,
+    "lon": -117.257,
     "region": "San Diego",
     "tide_station": "la_jolla",
     "buoy": "46086",
-    "depth_ft": [10, 35],
-    "structure": ["reef", "boiler_rocks"],
+    "depth_ft": [
+      10,
+      35
+    ],
+    "structure": [
+      "reef",
+      "boiler_rocks"
+    ],
     "swell_exposure": "W",
     "runoff_risk": 0.2,
     "notes": "Shore-dive reef fingers; needs small swell, blows out easily."
@@ -44,13 +63,18 @@
   {
     "id": "swamis",
     "name": "Swami's / Encinitas reefs",
-    "lat": 33.0340,
-    "lon": -117.2940,
+    "lat": 33.0323,
+    "lon": -117.2996,
     "region": "North County SD",
     "tide_station": "la_jolla",
     "buoy": "46086",
-    "depth_ft": [10, 40],
-    "structure": ["reef"],
+    "depth_ft": [
+      10,
+      40
+    ],
+    "structure": [
+      "reef"
+    ],
     "swell_exposure": "W",
     "runoff_risk": 0.3,
     "notes": "Low reef ledges, halibut on the sand edges. Runoff from lagoons after rain."
@@ -58,13 +82,19 @@
   {
     "id": "san-onofre",
     "name": "San Onofre / Trestles kelp",
-    "lat": 33.3890,
-    "lon": -117.5940,
+    "lat": 33.3865,
+    "lon": -117.5992,
     "region": "Orange County",
     "tide_station": "newport_bay",
     "buoy": "46086",
-    "depth_ft": [15, 50],
-    "structure": ["kelp_bed", "cobble"],
+    "depth_ft": [
+      15,
+      50
+    ],
+    "structure": [
+      "kelp_bed",
+      "cobble"
+    ],
     "swell_exposure": "SW",
     "runoff_risk": 0.3,
     "notes": "Patchy kelp on cobble; white seabass corridor in spring."
@@ -72,27 +102,41 @@
   {
     "id": "laguna-north",
     "name": "Laguna Beach (Crescent Bay / Shaw's edge)",
-    "lat": 33.5460,
-    "lon": -117.8030,
+    "lat": 33.546,
+    "lon": -117.803,
     "region": "Orange County",
     "tide_station": "newport_bay",
     "buoy": "46222",
-    "depth_ft": [10, 45],
-    "structure": ["reef", "kelp_bed", "boiler_rocks"],
+    "depth_ft": [
+      10,
+      45
+    ],
+    "structure": [
+      "reef",
+      "kelp_bed",
+      "boiler_rocks"
+    ],
     "swell_exposure": "SW",
     "runoff_risk": 0.2,
-    "notes": "Most of Laguna is MPA — dive the legal edges only. Clear-water reef structure."
+    "notes": "Most of Laguna is MPA \u2014 dive the legal edges only. Clear-water reef structure."
   },
   {
     "id": "newport-reefs",
     "name": "Newport artificial + nearshore reefs",
-    "lat": 33.5920,
-    "lon": -117.8770,
+    "lat": 33.5895,
+    "lon": -117.8822,
     "region": "Orange County",
     "tide_station": "newport_bay",
     "buoy": "46222",
-    "depth_ft": [30, 70],
-    "structure": ["reef", "artificial_reef", "sand_edge"],
+    "depth_ft": [
+      30,
+      70
+    ],
+    "structure": [
+      "reef",
+      "artificial_reef",
+      "sand_edge"
+    ],
     "swell_exposure": "SW",
     "runoff_risk": 0.5,
     "notes": "Boat spots off the jetty; halibut and calico. Harbor outflow kills viz after rain."
@@ -100,13 +144,19 @@
   {
     "id": "izors-horseshoe",
     "name": "Horseshoe Kelp / Izor's Reef area",
-    "lat": 33.6480,
-    "lon": -118.2450,
+    "lat": 33.648,
+    "lon": -118.245,
     "region": "LA / San Pedro",
     "tide_station": "los_angeles",
     "buoy": "46222",
-    "depth_ft": [50, 110],
-    "structure": ["deep_reef", "sand_edge"],
+    "depth_ft": [
+      50,
+      110
+    ],
+    "structure": [
+      "deep_reef",
+      "sand_edge"
+    ],
     "swell_exposure": "SW",
     "runoff_risk": 0.5,
     "notes": "Deep structure outside the harbor; white seabass and big halibut for experienced divers."
@@ -114,13 +164,20 @@
   {
     "id": "palos-verdes",
     "name": "Palos Verdes (Christmas Tree Cove / Point Vicente)",
-    "lat": 33.7420,
-    "lon": -118.4110,
+    "lat": 33.7416,
+    "lon": -118.417,
     "region": "LA",
     "tide_station": "los_angeles",
     "buoy": "46222",
-    "depth_ft": [15, 60],
-    "structure": ["kelp_bed", "reef", "dropoff"],
+    "depth_ft": [
+      15,
+      60
+    ],
+    "structure": [
+      "kelp_bed",
+      "reef",
+      "dropoff"
+    ],
     "swell_exposure": "W",
     "runoff_risk": 0.2,
     "notes": "Best mainland kelp in LA County; watch the MPA lines around Abalone Cove."
@@ -128,27 +185,41 @@
   {
     "id": "malibu-point-dume",
     "name": "Point Dume / Malibu reefs",
-    "lat": 33.9930,
-    "lon": -118.8060,
+    "lat": 33.993,
+    "lon": -118.806,
     "region": "LA / Malibu",
     "tide_station": "los_angeles",
     "buoy": "46025",
-    "depth_ft": [15, 60],
-    "structure": ["reef", "kelp_bed", "dropoff"],
+    "depth_ft": [
+      15,
+      60
+    ],
+    "structure": [
+      "reef",
+      "kelp_bed",
+      "dropoff"
+    ],
     "swell_exposure": "SW",
     "runoff_risk": 0.3,
-    "notes": "Point Dume SMR covers part of this — dive legal edges. Deep canyon edge close to shore."
+    "notes": "Point Dume SMR covers part of this \u2014 dive legal edges. Deep canyon edge close to shore."
   },
   {
     "id": "catalina-front",
     "name": "Catalina front side (Long Point / Hen Rock)",
-    "lat": 33.4060,
-    "lon": -118.3660,
+    "lat": 33.406,
+    "lon": -118.36,
     "region": "Catalina",
     "tide_station": "los_angeles",
     "buoy": "46222",
-    "depth_ft": [15, 80],
-    "structure": ["kelp_bed", "reef", "dropoff"],
+    "depth_ft": [
+      15,
+      80
+    ],
+    "structure": [
+      "kelp_bed",
+      "reef",
+      "dropoff"
+    ],
     "swell_exposure": "NE",
     "runoff_risk": 0.0,
     "notes": "Lee side in most swells; calico, sheephead, yellowtail cruising kelp lines."
@@ -156,13 +227,20 @@
   {
     "id": "catalina-backside",
     "name": "Catalina backside (Farnsworth Bank area)",
-    "lat": 33.3440,
-    "lon": -118.5140,
+    "lat": 33.344,
+    "lon": -118.514,
     "region": "Catalina",
     "tide_station": "los_angeles",
     "buoy": "46222",
-    "depth_ft": [50, 130],
-    "structure": ["deep_reef", "pinnacle", "open_water"],
+    "depth_ft": [
+      50,
+      130
+    ],
+    "structure": [
+      "deep_reef",
+      "pinnacle",
+      "open_water"
+    ],
     "swell_exposure": "W",
     "runoff_risk": 0.0,
     "notes": "Farnsworth Bank itself is an SMCA (no invertebrate take; check current regs). Big yellowtail and white seabass water."
@@ -170,27 +248,43 @@
   {
     "id": "san-clemente-island",
     "name": "San Clemente Island (Pyramid Head)",
-    "lat": 32.8230,
-    "lon": -118.3550,
+    "lat": 32.8259,
+    "lon": -118.3501,
     "region": "Outer Islands",
     "tide_station": "la_jolla",
     "buoy": "46086",
-    "depth_ft": [20, 120],
-    "structure": ["kelp_bed", "deep_reef", "dropoff", "open_water"],
+    "depth_ft": [
+      20,
+      120
+    ],
+    "structure": [
+      "kelp_bed",
+      "deep_reef",
+      "dropoff",
+      "open_water"
+    ],
     "swell_exposure": "SW",
     "runoff_risk": 0.0,
-    "notes": "Navy island — check closure schedule before crossing. Best water clarity in the Bight."
+    "notes": "Navy island \u2014 check closure schedule before crossing. Best water clarity in the Bight."
   },
   {
     "id": "santa-barbara-island",
     "name": "Santa Barbara Island",
-    "lat": 33.4750,
-    "lon": -119.0370,
+    "lat": 33.475,
+    "lon": -119.025,
     "region": "Outer Islands",
     "tide_station": "los_angeles",
     "buoy": "46219",
-    "depth_ft": [20, 100],
-    "structure": ["kelp_bed", "reef", "dropoff", "open_water"],
+    "depth_ft": [
+      20,
+      100
+    ],
+    "structure": [
+      "kelp_bed",
+      "reef",
+      "dropoff",
+      "open_water"
+    ],
     "swell_exposure": "W",
     "runoff_risk": 0.0,
     "notes": "Long run from the mainland; pelagics on the ridges when warm water pushes in."
@@ -198,27 +292,39 @@
   {
     "id": "naples-reef-sb",
     "name": "Naples Reef / Goleta kelp",
-    "lat": 34.4220,
-    "lon": -119.9520,
+    "lat": 34.422,
+    "lon": -119.952,
     "region": "Santa Barbara",
     "tide_station": "santa_barbara",
     "buoy": "46025",
-    "depth_ft": [20, 60],
-    "structure": ["reef", "kelp_bed"],
+    "depth_ft": [
+      20,
+      60
+    ],
+    "structure": [
+      "reef",
+      "kelp_bed"
+    ],
     "swell_exposure": "W",
     "runoff_risk": 0.3,
-    "notes": "Naples is an SMCA — verify take rules. Sheltered from S swell, exposed to W wind swell."
+    "notes": "Naples is an SMCA \u2014 verify take rules. Sheltered from S swell, exposed to W wind swell."
   },
   {
     "id": "fourteen-mile-bank",
     "name": "14 Mile Bank (offshore paddy water)",
-    "lat": 33.4700,
-    "lon": -118.0300,
+    "lat": 33.47,
+    "lon": -118.03,
     "region": "Offshore",
     "tide_station": "newport_bay",
     "buoy": "46222",
-    "depth_ft": [200, 600],
-    "structure": ["open_water", "bank"],
+    "depth_ft": [
+      200,
+      600
+    ],
+    "structure": [
+      "open_water",
+      "bank"
+    ],
     "swell_exposure": "SW",
     "runoff_risk": 0.0,
     "notes": "Blue-water drift zone; this is paddy-hopping country for yellowtail and dorado."

@@ -108,6 +108,32 @@ def demo_current_grid() -> dict:
     return {"cells": cells, "time": now.strftime("%Y-%m-%dT%H:00:00Z")}
 
 
+def demo_kelp_detections() -> list:
+    """Synthetic Sentinel-2 detections along the convergence line.
+
+    Placed where the demo eddy meets the return flow, at three different
+    overpass ages so the drift model has something to actually carry.
+    """
+    now = datetime.now(timezone.utc)
+    seeds = [
+        (33.462, -118.118, 4200, 5.5),    # fresh, near the 14 Mile Bank
+        (33.388, -118.052, 1800, 9.0),
+        (33.205, -118.402, 6400, 22.0),   # yesterday's pass, big mat
+        (32.944, -118.183, 2600, 30.0),
+        (33.612, -118.492, 3100, 46.0),   # getting stale
+    ]
+    out = []
+    for i, (lat, lon, area, age_h) in enumerate(seeds):
+        out.append({
+            "lat": lat, "lon": lon, "area_m2": area,
+            "ndvi": round(0.18 + 0.04 * (i % 3), 3),
+            "observed_at": (now - timedelta(hours=age_h)).isoformat(),
+            "scene_id": f"DEMO_S2_{i:02d}",
+            "cloud_cover": 3 + i,
+        })
+    return out
+
+
 DEMO_REPORTS = [
     ("Kelp paddy loaded with yellowtail off the 14 mile bank this morning",
      6),
