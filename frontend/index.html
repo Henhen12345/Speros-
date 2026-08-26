@@ -6,6 +6,11 @@
 <meta name="theme-color" content="#0a1620">
 <title>Speros — SoCal Spearfishing Conditions</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a1620'/%3E%3Cpath d='M6 20c3-4 6-4 9 0s6 4 9 0' stroke='%233987e5' stroke-width='2.5' fill='none' stroke-linecap='round'/%3E%3Cpath d='M16 6v9M13 9l3-3 3 3' stroke='%23fab219' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Speros">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="/static/vendor/leaflet.css">
 <style>
 /* ============================================================
@@ -450,10 +455,221 @@ const fmt = (v,d=1) => v==null||Number.isNaN(v) ? '—' : Number(v).toFixed(d);
 const compass = d => d==null ? '—'
   : ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round(d/22.5)%16];
 
+/* ==========================================================================
+   Data access. Served by FastAPI in dev; in the static build every GET is
+   a baked JSON file and the two dynamic calls are handled on-device.
+   ========================================================================== */
+const STATIC = !!window.SPEROS_STATIC;
+const _cache = new Map();
+
+async function loadJSON(file) {
+  if (_cache.has(file)) return _cache.get(file);
+  const pr = fetch(`data/${file}`).then(r => {
+    if (!r.ok) throw new Error(`${file} → ${r.status}`);
+    return r.json();
+  });
+  _cache.set(file, pr);
+  return pr;
+}
+
+const STATIC_ROUTES = {
+  '/api/spots': 'spots.json',
+  '/api/paddy-heatmap': 'paddy-heatmap.json',
+  '/api/sst-heatmap': 'sst-heatmap.json',
+  '/api/current-grid': 'current-grid.json',
+  '/api/paddies': 'paddies.json',
+  '/api/coastline': 'coastline.json',
+  '/api/context': 'context.json',
+};
+
 async function api(path, opts) {
+  if (STATIC) return staticApi(path, opts);
   const r = await fetch(path, opts);
-  if (!r.ok) throw new Error(`${path} → ${r.status}`);
+  if (!r.ok) {
+    let detail = '';
+    try { detail = (await r.json()).detail || ''; } catch {}
+    throw new Error(detail || `${path} → ${r.status}`);
+  }
   return r.json();
+}
+
+async function staticApi(path, opts) {
+  const [base, query] = path.split('?');
+  if (opts && opts.method === 'POST') {
+    if (base === '/api/reports') return addLocalReport(JSON.parse(opts.body).text);
+    throw new Error('This is the published read-only build.');
+  }
+  if (STATIC_ROUTES[base]) return loadJSON(STATIC_ROUTES[base]);
+  if (base.startsWith('/api/spots/')) return loadJSON(`spot-${base.split('/').pop()}.json`);
+  if (base === '/api/reports') return listLocalReports();
+  if (base === '/api/predict') {
+    const q = new URLSearchParams(query);
+    return predictLocal(+q.get('lat'), +q.get('lon'));
+  }
+  throw new Error(`no static route for ${base}`);
+}
+
+/* Reports have no server to go to in the published build, so they live on
+   the device. Clearly labelled in the UI — they are notes to self, they do
+   not reach anyone else and they do not feed tomorrow's model. */
+const LOCAL_REPORTS_KEY = 'speros.localReports';
+function readLocalReports() {
+  try { return JSON.parse(localStorage.getItem(LOCAL_REPORTS_KEY) || '[]'); }
+  catch { return []; }
+}
+async function listLocalReports() {
+  const baked = await loadJSON('reports.json').catch(() => ({ reports: [] }));
+  const mine = readLocalReports();
+  return { reports: [...mine, ...baked.reports].slice(0, 50) };
+}
+async function addLocalReport(text) {
+  const rules = await loadJSON('species-rules.json').catch(() => ({}));
+  const rec = { id: Date.now(), source: 'on this device', url: null,
+    posted_at: new Date().toISOString(), text,
+    species: [], places: [], lat: null, lon: null,
+    mentions_paddy: /padd(y|ies)|kelp patch|floating kelp/i.test(text) };
+  for (const k of Object.keys(rules)) {
+    const label = (rules[k].label || k).toLowerCase();
+    if (text.toLowerCase().includes(label) || text.toLowerCase().includes(k.replace(/_/g,' ')))
+      rec.species.push(k);
+  }
+  const mine = readLocalReports();
+  mine.unshift(rec);
+  try { localStorage.setItem(LOCAL_REPORTS_KEY, JSON.stringify(mine.slice(0, 40))); }
+  catch {}
+  return { id: rec.id, status: 'ok', local: true };
+}
+
+/* ---------- tap-anywhere, computed on-device ----------
+   Mirrors app/api.py:predict and app/scoring/species.py against the same
+   baked grids. tests/test_static.py checks the two produce the same
+   numbers for a spread of inputs. */
+let _rules = null;
+const nearestCell = (cells, lat, lon, maxDeg = 0.2) => {
+  let best = null, bd = maxDeg * maxDeg;
+  for (const c of cells) {
+    const d = (c[0]-lat)**2 + (c[1]-lon)**2;
+    if (d < bd) { bd = d; best = c; }
+  }
+  return best;
+};
+function pointInRings(lat, lon, rings) {
+  for (const ring of rings) {
+    let hit = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > lat) !== (yj > lat) &&
+          lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) hit = !hit;
+    }
+    if (hit) return true;
+  }
+  return false;
+}
+/* Python's round() rounds the exact value of the double. Multiplying by a
+   power of ten first can push a value that sits just below a midpoint onto
+   it (9.45*10 === 94.5 in IEEE754), which rounds the other way and made the
+   browser disagree with the server by 0.1. toFixed reads the exact value,
+   so it matches. */
+/* Match Python's round() exactly.
+
+   Two traps, both hit in practice:
+     - v * 10^nd can land ON a midpoint the exact double sits below
+       (7.35 * 10 === 73.5, though the double is 7.34999...), so the tie
+       test cannot involve that multiply;
+     - Python breaks genuine ties to even (5.25 -> 5.2) where toFixed
+       breaks them away from zero (-> 5.3).
+   So ties are identified from the exact decimal expansion, and everything
+   else defers to toFixed, which already rounds on the exact value. */
+function pyRound(v, nd) {
+  const s = v.toFixed(20);                       // exact enough for a double
+  const dot = s.indexOf('.');
+  const tail = s.slice(dot + 1 + nd);            // digits past the cut
+  if (/^50*$/.test(tail)) {                      // a genuine midpoint
+    const p = Math.pow(10, nd);
+    const floorAtNd = Math.round(Number(s.slice(0, dot + 1 + nd)) * p);
+    return (floorAtNd % 2 === 0 ? floorAtNd : floorAtNd + 1) / p;
+  }
+  return Number(v.toFixed(nd));
+}
+const round1 = v => pyRound(v, 1);
+const round2 = v => pyRound(v, 2);
+
+function tempFactor(tempC, rule) {
+  if (tempC == null) return [0.7, null];
+  const f = tempC * 9/5 + 32;
+  const [lo, hi] = rule.temp_f, [ilo, ihi] = rule.temp_ideal_f;
+  if (f < lo || f > hi) return [0.05, f];
+  if (f >= ilo && f <= ihi) return [1.0, f];
+  const edge = f < ilo ? (ilo - f) / (ilo - lo) : (f - ihi) / (hi - ihi);
+  return [round2(1.0 - 0.7 * edge), f];
+}
+function scoreSpeciesLocal(month, tempC, structures, paddyScore, rules) {
+  const out = [];
+  for (const [key, rule] of Object.entries(rules)) {
+    const seasonF = rule.season[String(month)] ?? 0.15;
+    let structF = 0;
+    for (const st of structures) structF = Math.max(structF, rule.structures[st] || 0);
+    const [tf, tdeg] = tempFactor(tempC, rule);
+    let score = 100 * seasonF * structF * tf;
+    const reasons = [];
+    reasons.push(seasonF >= 1 ? 'peak season'
+               : seasonF >= 0.6 ? 'shoulder season' : 'out of season');
+    if (tdeg != null) {
+      if (tf >= 1) reasons.push(`water temp ideal (${Math.round(tdeg)}°F)`);
+      else if (tf <= 0.05)
+        reasons.push(`water too ${tdeg < rule.temp_f[0] ? 'cold' : 'warm'} (${Math.round(tdeg)}°F)`);
+    }
+    if (structF >= 0.9) reasons.push('prime structure here');
+    else if (structF <= 0.3) reasons.push('marginal structure for this species');
+    if (rule.pelagic && paddyScore > 0.3) {
+      score *= 1 + 0.35 * paddyScore;
+      reasons.push('near an SST break / likely paddy zone');
+    }
+    out.push({ species: key, label: rule.label,
+               score: round1(Math.min(100, score)), reasons });
+  }
+  return out.sort((a, b) => b.score - a.score);
+}
+
+async function predictLocal(lat, lon) {
+  if (!(lat >= 31.5 && lat <= 35.5 && lon >= -122 && lon <= -116))
+    throw new Error('point is outside the SoCal Bight coverage area');
+  const [paddyD, sstD, curD, spotsD, coastD] = await Promise.all([
+    loadJSON('paddy-heatmap.json'), loadJSON('sst-heatmap.json'),
+    loadJSON('current-grid.json'), loadJSON('spots.json'),
+    loadJSON('coastline.json')]);
+  if (pointInRings(lat, lon, coastD.rings))
+    throw new Error('that point is on land — tap the water');
+  if (!_rules) _rules = await loadJSON('species-rules.json');
+
+  const pc = nearestCell(paddyD.cells, lat, lon);
+  const sc = nearestCell(sstD.cells, lat, lon);
+  const cc = nearestCell(curD.cells, lat, lon);
+
+  let nearest = null, bestD = Infinity;
+  for (const s of spotsD.spots) {
+    const d = (s.lat-lat)**2 + (s.lon-lon)**2;
+    if (d < bestD) { bestD = d; nearest = s; }
+  }
+  const distKm = Math.sqrt(bestD) * 111;
+  let structures = ['open_water'];
+  if (nearest && distKm <= 4 && nearest.structure?.length) structures = nearest.structure;
+
+  const paddyScore = pc ? pc[2] : 0;
+  const tempC = sc ? sc[2] : null;
+  return {
+    date: paddyD.date, lat: +lat.toFixed(4), lon: +lon.toFixed(4),
+    paddy_probability: paddyScore, paddy_components: null,
+    sst_c: tempC, sst_break_strength: sc ? sc[3] : null,
+    convergence: cc ? cc[4] : null,
+    current_u: cc ? cc[2] : null, current_v: cc ? cc[3] : null,
+    structures_assumed: structures,
+    nearest_spot: nearest ? { id: nearest.id, name: nearest.name,
+      distance_km: +distKm.toFixed(1), score: nearest.score,
+      summary: nearest.summary } : null,
+    species: scoreSpeciesLocal(new Date().getMonth() + 1, tempC,
+                               structures, paddyScore, _rules),
+  };
 }
 
 /* ---------- app state ---------- */
@@ -1278,7 +1494,8 @@ async function openSpot(id) {
 function renderScout(d) {
   S.view = 'scout'; S.selected = null; highlightSelected();
   const p = $('#panel');
-  const pc = d.paddy_components || {};
+  const pc = d.paddy_components || {
+    sst_break: d.sst_break_strength, convergence: d.convergence, reports: null };
   const pct = Math.round((d.paddy_probability||0)*100);
   const conf = pct>=60 ? 'Strong signal' : pct>=35 ? 'Some signal' : 'Weak signal';
 
@@ -1361,7 +1578,9 @@ function reportsSection() {
     <textarea id="reptext" placeholder="Add what you saw — &quot;paddy off the 14 mile bank, yellowtail on it&quot;. Species and place names are picked out automatically."></textarea>
     <div style="display:flex;gap:7px;margin-top:7px;align-items:center">
       <button class="btn" id="repadd">Add report</button>
-      <span style="font-size:10.5px;color:var(--muted)">Feeds the paddy model at 20% weight, decaying over 36 h.</span>
+      <span style="font-size:10.5px;color:var(--muted)">${STATIC
+        ? 'Saved on this device only — the published build has no server to send it to.'
+        : 'Feeds the paddy model at 15% weight, decaying over 36 h.'}</span>
     </div>`;
   setTimeout(loadReports, 0);
   return s;
@@ -1462,6 +1681,13 @@ $('#btn-cvd').onclick = e => {
   if (S.view === 'list') renderList(); else if (S.selected) openSpot(S.selected);
 };
 $('#btn-refresh').onclick = async e => {
+  if (STATIC) {
+    const b = await loadJSON('build.json').catch(()=>({}));
+    alert(`Published build — data is baked in.\n\nScores for ${b.date||'?'}`
+      + `\nBuilt ${b.built_at ? new Date(b.built_at).toLocaleString() : '?'}`
+      + `\n\nIt refreshes automatically each morning.`);
+    return;
+  }
   const b = e.currentTarget; b.disabled = true; b.textContent = '…';
   try { await api('/api/refresh', { method:'POST' }); await boot(); }
   finally { b.disabled = false; b.textContent = '↻'; }
@@ -1560,6 +1786,14 @@ async function warmSpecies() {
     catch {}
   }
   if (S.focus) drawSpots();
+}
+
+/* Offline shell, so the app still opens at a ramp with no signal. Only in
+   the published build — a service worker caching a dev server is a
+   debugging trap. */
+if (STATIC && 'serviceWorker' in navigator) {
+  addEventListener('load', () => navigator.serviceWorker
+    .register('sw.js').catch(() => {}));
 }
 
 boot().then(warmSpecies).catch(err => {

@@ -1,0 +1,25 @@
+# Netlify deploy. The daily rebuild is driven by the GitHub Actions workflow
+# (.github/workflows/daily.yml) hitting a build hook, or by Netlify's own
+# scheduled builds — Netlify does not run cron for static sites on its own.
+
+[build]
+  command = "pip install -r requirements.txt && python -m app.pipeline && python -m scripts.build_static --out dist"
+  publish = "dist"
+
+[build.environment]
+  PYTHON_VERSION = "3.12"
+
+[[headers]]
+  for = "/data/*"
+  [headers.values]
+    Cache-Control = "public, max-age=300, stale-while-revalidate=86400"
+
+[[headers]]
+  for = "/vendor/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

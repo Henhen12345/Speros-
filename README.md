@@ -42,6 +42,13 @@ Run the offline test suite (no network needed):
 python -m unittest tests.test_smoke -v
 ```
 
+Plus the browser/server scoring parity check (needs Node + Playwright, and
+`dist/` being served):
+
+```bash
+node scripts/check_parity.mjs http://localhost:8000
+```
+
 ## The dashboard
 
 Map-first, mobile-friendly, dark by default (you open this before dawn) with a
@@ -99,6 +106,57 @@ against this app's own surfaces. Two results shaped the UI:
 
 Paddy probability uses a validated one-hue amber ramp; sea temperature uses a
 cool→warm heat ramp and always ships its scale legend.
+
+## Putting it on your phone
+
+Speros recomputes once a morning and is read-only after that, so it does not
+need a running server: every endpoint's response can be a file on a CDN.
+`scripts/build_static.py` bakes the whole app into `dist/` — about 240 KB of
+JSON plus the shell.
+
+```bash
+python -m app.pipeline                       # or --demo for synthetic data
+python -m scripts.build_static --out dist
+cd dist && python -m http.server 8000        # try it locally
+```
+
+In the static build the two dynamic endpoints move to the device:
+tap-anywhere scoring runs in the browser against the same baked grids and
+the exported species rules, and a community report is saved on the device
+only (there is no server to send it to, and the UI says so).
+
+Two implementations of one rule set can drift, so `scripts/check_parity.mjs`
+scores 756 combinations of month, temperature, structure and paddy score in
+both and asserts they agree to the digit. They currently match exactly on
+all 5,292 values.
+
+It is also a PWA — add it to your home screen and it opens full-screen and
+works offline with the last data it saw, which is the state you are in at a
+ramp before dawn.
+
+### Deploying
+
+**GitHub Pages** — `.github/workflows/daily.yml` is committed and ready. It
+runs the tests, runs the pipeline, builds the site and deploys, every
+morning at 05:00 PT plus on every push. One setting has to be flipped by
+hand once: **Settings → Pages → Source → GitHub Actions**. After that the
+site lives at `https://<user>.github.io/<repo>/`.
+
+**Vercel** — `vercel.json` is committed. Import the repo at
+vercel.com/new; it will pick up the build command and output directory.
+Vercel's cron needs a Pro plan, so leave the daily rebuild to the GitHub
+Actions workflow (it can call a Vercel deploy hook).
+
+**Netlify** — `netlify.toml` is committed. Import the repo at
+app.netlify.com/start. Same note on scheduling: drive the daily rebuild
+from GitHub Actions via a build hook.
+
+> **A published site is public.** Anyone with the URL can read your spot
+> list, and on a public repo `app/seed/spots.json` is readable anyway. If
+> that matters, either trim the seeded spots to ones you do not mind
+> sharing, make the repo private (Pages from a private repo still serves
+> publicly unless you are on Enterprise), or use Netlify/Vercel password
+> protection on a paid plan.
 
 ## Architecture
 

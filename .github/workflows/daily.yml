@@ -1,0 +1,68 @@
+name: Daily refresh and deploy
+
+# The app recomputes once a morning and is read-only after that, so the
+# whole thing ships as a static site: this job runs the ingest + scoring
+# pipeline, bakes the results to JSON, and publishes to GitHub Pages.
+on:
+  schedule:
+    - cron: '0 12 * * *'    # 05:00 America/Los_Angeles (12:00 UTC, PDT)
+  workflow_dispatch:
+    inputs:
+      demo:
+        description: 'Build with synthetic demo data instead of live feeds'
+        type: boolean
+        default: false
+  push:
+    branches: [claude/socal-spearfishing-app-f05d7f]
+    paths: ['frontend/**', 'app/**', 'scripts/**', '.github/workflows/**']
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run the test suite
+        run: python -m unittest tests.test_smoke -v
+
+      - name: Run the pipeline
+        env:
+          # Satellite kelp detection is opt-in; set the repo variable
+          # SPEROS_KELP_ENABLED to 1 to turn it on for scheduled builds.
+          SPEROS_KELP_ENABLED: ${{ vars.SPEROS_KELP_ENABLED || '0' }}
+          SPEROS_DEMO: ${{ inputs.demo && '1' || '0' }}
+        run: python -m app.pipeline
+
+      - name: Build the static site
+        run: python -m scripts.build_static --out dist
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

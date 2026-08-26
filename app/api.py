@@ -7,6 +7,7 @@ Endpoints:
   GET  /api/sst-heatmap     — raw SST field (togglable layer)
   GET  /api/predict         — score an arbitrary lat/lon: paddy odds + species
   GET  /api/paddies         — satellite kelp detections drifted to now
+  GET  /api/current-grid    — surface current field (static build uses it)
   GET  /api/context         — sun (first light / sunrise) + moon phase
   GET  /api/reports         — recent community reports (raw, for review)
   POST /api/reports         — manual report entry (the scraper-free path)
@@ -156,6 +157,24 @@ def sst_heatmap():
             "cells": [[r["lat"], r["lon"], r["sst_c"], r["break_strength"]]
                       for r in rows],
         }
+    finally:
+        conn.close()
+
+
+@app.get("/api/current-grid")
+def current_grid():
+    """Surface current field. Served so the static build can run the
+    tap-anywhere scoring in the browser with the same numbers."""
+    conn = db.connect()
+    try:
+        date = _latest_date(conn, "current_grid")
+        rows = conn.execute(
+            "SELECT lat, lon, u, v, convergence FROM current_grid WHERE date=?",
+            (date,),
+        ).fetchall()
+        return {"date": date,
+                "cells": [[r["lat"], r["lon"], r["u"], r["v"], r["convergence"]]
+                          for r in rows]}
     finally:
         conn.close()
 

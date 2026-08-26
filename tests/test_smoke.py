@@ -347,5 +347,70 @@ class TestKelpScoring(unittest.TestCase):
                            without[(33.4, -118.1)]["score"])
 
 
+class TestStaticBuild(unittest.TestCase):
+    """The published build must be able to stand on its own."""
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile as _tf
+        from app import config, pipeline
+        from scripts import build_static
+        config.DEMO_MODE = True
+        pipeline.run()
+        config.DEMO_MODE = False
+        cls.out = Path(_tf.mkdtemp(prefix="speros-dist-"))
+        build_static.build(cls.out)
+
+    def _json(self, name):
+        return json.loads((self.out / "data" / name).read_text())
+
+    def test_shell_files_exist(self):
+        for f in ("index.html", "404.html", ".nojekyll"):
+            self.assertTrue((self.out / f).exists(), f)
+        self.assertTrue((self.out / "vendor" / "leaflet.js").exists())
+
+    def test_static_flag_is_injected_and_paths_are_relative(self):
+        html = (self.out / "index.html").read_text()
+        self.assertIn("window.SPEROS_STATIC = true", html)
+        self.assertIn('src="vendor/leaflet.js"', html)
+        self.assertNotIn('src="/static/vendor/leaflet.js"', html)
+
+    def test_every_endpoint_the_client_calls_is_baked(self):
+        required = ["spots.json", "paddy-heatmap.json", "sst-heatmap.json",
+                    "current-grid.json", "paddies.json", "coastline.json",
+                    "context.json", "reports.json", "species-rules.json",
+                    "build.json"]
+        for name in required:
+            self.assertTrue((self.out / "data" / name).exists(), name)
+            self._json(name)                      # must parse
+
+    def test_a_detail_file_exists_for_every_spot(self):
+        for s in self._json("spots.json")["spots"]:
+            d = self._json(f"spot-{s['id']}.json")
+            self.assertEqual(d["id"], s["id"])
+            self.assertTrue(d["species"])
+
+    def test_exported_rules_match_the_engine(self):
+        from app.scoring import species as sp
+        exported = self._json("species-rules.json")
+        self.assertEqual(set(exported), set(sp.SPECIES_RULES))
+        for key, rule in sp.SPECIES_RULES.items():
+            e = exported[key]
+            self.assertEqual(e["label"], rule["label"])
+            self.assertEqual(tuple(e["temp_f"]), rule["temp_f"])
+            self.assertEqual(tuple(e["temp_ideal_f"]), rule["temp_ideal_f"])
+            self.assertEqual(e["structures"], rule["structures"])
+            self.assertEqual(e["pelagic"], rule["pelagic"])
+            for m in range(1, 13):
+                self.assertEqual(e["season"][str(m)], rule["season"][m])
+
+    def test_baked_grids_have_no_land_cells(self):
+        from app import geo
+        for name in ("paddy-heatmap.json", "sst-heatmap.json", "current-grid.json"):
+            cells = self._json(name)["cells"]
+            self.assertTrue(cells, name)
+            self.assertFalse([c for c in cells if geo.is_land(c[0], c[1])], name)
+
+
 if __name__ == "__main__":
     unittest.main()
