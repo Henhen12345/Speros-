@@ -39,10 +39,24 @@ jobs:
           python-version: '3.12'
           cache: pip
 
+      # Each run starts from a clean checkout, so without this the database
+      # is recreated every morning and the 14-day trend never accumulates
+      # past a single day (and kelp detections never carry over). The cache
+      # is best-effort: a miss just means starting fresh, which is exactly
+      # the old behaviour.
+      - name: Restore the rolling history database
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: speros-db-${{ github.run_id }}
+          restore-keys: speros-db-
+
       - name: Install dependencies
         run: pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Run the test suite
+        env:
+          SPEROS_DATA_DIR: ${{ runner.temp }}/speros-test
         run: python -m unittest tests.test_smoke -v
 
       - name: Run the pipeline
