@@ -1,0 +1,8 @@
+# Test-only dependencies. Kept out of requirements.txt so a deploy does not
+# install them.
+#
+# starlette's TestClient needs an HTTP client: current versions want httpx2
+# and only fall back to httpx with a deprecation warning. Leaving it
+# undeclared meant the suite passed locally (httpx happened to be present)
+# and failed in CI, so it is pinned here explicitly.
+httpx2>=2.0

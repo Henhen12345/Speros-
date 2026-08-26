@@ -39,6 +39,7 @@ CRON_TZ=America/Los_Angeles
 Run the offline test suite (no network needed):
 
 ```bash
+pip install -r requirements-dev.txt   # test-only deps (starlette's TestClient)
 python -m unittest tests.test_smoke -v
 ```
 

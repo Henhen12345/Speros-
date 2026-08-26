@@ -28,6 +28,10 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # The live pipeline makes a few dozen calls to NOAA/Open-Meteo/ERDDAP,
+    # each with its own retry and timeout; cap the job so a hanging feed
+    # cannot burn an hour of runner time.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,7 +40,7 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Run the test suite
         run: python -m unittest tests.test_smoke -v
